@@ -3,7 +3,8 @@ id: SPC-0002
 artifact: spec
 status: live
 revised: 2026-12-31
-states: [REQ-0006, REQ-0007, REQ-0008, REQ-0009, REQ-0010]
+states:
+  [REQ-0006, REQ-0007, REQ-0008, REQ-0009, REQ-0010, REQ-0011, REQ-0012]
 ---
 
 # Scripts and sessions
@@ -61,6 +62,23 @@ print with their file and line. An answer holds 30,000 characters.
 A compile error comes with the members or overloads that exist. Notes
 name an incomplete load, cut output, and variables that got their value
 before the code changed.
+
+### Diagnostics
+
+`DiagnosticsAsync` runs the compiler, the analyzers, and the source
+generators of each project with its settings, and returns each
+diagnostic once. It differs from a build in these cases:
+
+- A build stops at the first kind of error, such as a syntax error, and
+  this goes on, so it can report more.
+- Diagnostics of MSBuild itself aren't included. Those of NuGet and
+  analyzers that don't load follow the answer as notes.
+- `RunAnalyzersDuringBuild` isn't read.
+
+Analyzers from the solution's own directory or build output are loaded
+from memory, anew at each load of the solution, and a new build of one
+causes a load. A note says when one isn't built or is older than its
+source.
 
 ### Journal
 

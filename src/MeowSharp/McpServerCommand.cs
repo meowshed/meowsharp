@@ -49,6 +49,11 @@ internal sealed class CSharpTool : IAsyncDisposable
         Available: Solution (the code as it is on disk now), Root (its directory), Cancellation (pass it on), and all
         of Roslyn's public API with the usual namespaces imported.
 
+        The errors and warnings a build reports, without a build, after an edit or for a changed solution:
+          await DiagnosticsAsync()
+          await DiagnosticsAsync(changedSolution)
+          await DiagnosticsAsync(Solution.Projects.First(p => p.Name == "App"), DiagnosticSeverity.Info)
+
         Who calls a method:
           var type = (await SymbolFinder.FindSourceDeclarationsAsync(Solution, "OrderService", false)).First() as INamedTypeSymbol;
           var method = type.GetMembers("Submit").First();

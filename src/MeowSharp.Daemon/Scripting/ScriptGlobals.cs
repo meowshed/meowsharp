@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 
 namespace MeowSharp.Daemon.Scripting;
@@ -8,6 +10,8 @@ namespace MeowSharp.Daemon.Scripting;
 /// <summary>What a script can use by name, besides Roslyn and .NET.</summary>
 public sealed class ScriptGlobals
 {
+    private readonly ConcurrentQueue<string> _notes = [];
+
     /// <summary>The code as it is on disk when the run begins.</summary>
     public Solution Solution { get; internal set; } = null!;
 
@@ -16,4 +20,50 @@ public sealed class ScriptGlobals
 
     /// <summary>Is cancelled when the time is up or the client has gone. Pass it to Roslyn's methods.</summary>
     public CancellationToken Cancellation { get; internal set; }
+
+    /// <summary>What a build reports besides the diagnostics in source files.</summary>
+    internal IEnumerable<string> BuildMessages { get; set; } = [];
+
+    /// <summary>
+    /// The errors and warnings that a build reports in source files, with the settings, analyzers, and generators of
+    /// each project.
+    /// </summary>
+    /// <param name="solution">A changed solution, or null for the code on disk.</param>
+    /// <param name="minimum">The lowest severity to include.</param>
+    public async Task<ImmutableArray<Diagnostic>> DiagnosticsAsync(
+        Solution? solution = null, DiagnosticSeverity minimum = DiagnosticSeverity.Warning)
+    {
+        solution ??= Solution;
+        return await DiagnosticsAsync(solution.Projects, solution, minimum).ConfigureAwait(false);
+    }
+
+    /// <summary>The same for one project.</summary>
+    /// <param name="project">The project.</param>
+    /// <param name="minimum">The lowest severity to include.</param>
+    public async Task<ImmutableArray<Diagnostic>> DiagnosticsAsync(
+        Project project, DiagnosticSeverity minimum = DiagnosticSeverity.Warning)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return await DiagnosticsAsync([project], project.Solution, minimum).ConfigureAwait(false);
+    }
+
+    /// <summary>What the calls of this run have to tell the reader. Taking it empties it.</summary>
+    internal IEnumerable<string> TakeNotes()
+    {
+        List<string> notes = [.. _notes.Distinct()];
+        _notes.Clear();
+        return notes;
+    }
+
+    private async Task<ImmutableArray<Diagnostic>> DiagnosticsAsync(
+        IEnumerable<Project> projects, Solution solution, DiagnosticSeverity minimum)
+    {
+        var diagnostics = await BuildDiagnostics.GetAsync(projects, minimum, Cancellation).ConfigureAwait(false);
+        foreach (var message in BuildMessages.Concat(BuildDiagnostics.FindOldAnalyzers(solution)))
+        {
+            _notes.Enqueue($"BUILD: {message}");
+        }
+
+        return diagnostics;
+    }
 }
