@@ -1,0 +1,44 @@
+root = true
+
+[*]
+end_of_line = lf
+insert_final_newline = true
+charset = utf-8
+trim_trailing_whitespace = true
+
+[*.{json,jsonc,md,mjs,props,slnx,csproj,targets,toml,yml}]
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.sh]
+indent_style = space
+indent_size = 2
+
+[*.cs]
+indent_style = space
+indent_size = 4
+max_line_length = 120
+
+file_header_template = SPDX-FileCopyrightText: 2026 MeowSharp Development Team\nSPDX-License-Identifier: Apache-2.0
+dotnet_diagnostic.IDE0073.severity = warning
+
+# Formatting and unused usings. The build treats warnings as errors.
+dotnet_diagnostic.IDE0055.severity = warning
+dotnet_diagnostic.IDE0005.severity = warning
+
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_using_directive_placement = outside_namespace:warning
+dotnet_sort_system_directives_first = true
+dotnet_style_require_accessibility_modifiers = for_non_interface_members:warning
+dotnet_style_readonly_field = true:warning
+csharp_prefer_braces = true:warning
+
+# Pass the caller's cancellation token on.
+dotnet_diagnostic.CA2016.severity = warning
+# Don't block on a task.
+dotnet_diagnostic.CA1849.severity = warning
+# Seal internal types nothing derives from.
+dotnet_diagnostic.CA1852.severity = warning

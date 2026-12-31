@@ -1,0 +1,44 @@
+name: CI
+
+# The one required check is the `CI` job, which sums up the others.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  policies:
+    name: Policies
+    uses: ./.github/workflows/policies.yml
+
+  build-and-test:
+    name: Build and test
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      systems: '["ubuntu-24.04"]'
+
+  ci:
+    name: CI
+    needs: [policies, build-and-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all CI jobs passed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          jq 'map_values(.result)' <<< "$NEEDS_JSON"
+          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS_JSON"

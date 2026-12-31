@@ -1,0 +1,34 @@
+# The only scheduled workflow: every supported system, and the dependency audit,
+# whose advisories appear without new commits.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      systems: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: 2026.12.5
+          install_args: dotnet
+      - run: mise run audit

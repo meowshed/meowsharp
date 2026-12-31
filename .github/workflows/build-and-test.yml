@@ -1,0 +1,42 @@
+# Formatting, the build with analyzers, and every test. `ci.yml` runs it on
+# Linux, and `nightly.yml` on every supported system.
+name: Build and test
+
+on:
+  workflow_call:
+    inputs:
+      systems:
+        description: "Runner images, as a JSON list"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: "Runner images, as a JSON list"
+        type: string
+        default: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: 2026.12.5
+          install_args: dotnet
+      - run: mise run fmt-check
+      - run: mise run verify-fast

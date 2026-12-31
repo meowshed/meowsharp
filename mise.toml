@@ -1,0 +1,74 @@
+# MeowSharp development tooling. Run `mise install` to install all tools.
+min_version = "2026.12.3"
+
+# Move a pin in its own commit.
+[tools]
+# Keep equal to `global.json`.
+dotnet = "11.0.101"
+# The Markdown tools run on it.
+node = "26.14.0"
+"npm:markdownlint-cli2" = "0.24.2"
+"npm:prettier" = "3.10.2"
+# The workflow lint, and the shell checker it runs on `run:` scripts.
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+
+[tasks.verify-fast]
+description = "Inner loop: build with analyzers, then test"
+run = [{ task = "build" }, { task = "test" }]
+
+[tasks.verify]
+description = "Before a commit: formatting, build, tests, Markdown, scripts and workflows"
+run = [{ task = "fmt-check" }, { task = "verify-fast" }, { task = "lint" }]
+
+[tasks.verify-push]
+description = "Before a push: verify, then the dependency audit"
+run = [{ task = "verify" }, { task = "audit" }]
+
+[tasks.lint]
+description = "Lint Markdown, shell scripts and workflows"
+run = [{ task = "lint-md" }, { task = "fmt-md-check" }, { task = "lint-sh" }, { task = "lint-workflows" }]
+
+[tasks.hooks]
+description = "Use .githooks/ and the commit message template in this clone"
+run = ["git config core.hooksPath .githooks", "git config commit.template .gitmessage"]
+
+[tasks.build]
+description = "Build the solution; warnings are errors"
+run = "dotnet build MeowSharp.slnx"
+
+[tasks.test]
+description = "Run every test"
+run = "dotnet test --solution MeowSharp.slnx"
+
+[tasks.fmt]
+description = "Format C# code and add missing license headers"
+run = "dotnet format MeowSharp.slnx"
+
+[tasks.fmt-check]
+description = "Check C# formatting, style and license headers"
+run = "dotnet format MeowSharp.slnx --verify-no-changes"
+
+[tasks.audit]
+description = "Fail on a dependency with a known vulnerability"
+run = "dotnet restore MeowSharp.slnx --force -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:WarningsNotAsErrors="
+
+[tasks.lint-md]
+description = "Lint Markdown"
+run = "markdownlint-cli2 '**/*.md'"
+
+[tasks.fmt-md]
+description = "Format Markdown"
+run = "prettier --write '**/*.md'"
+
+[tasks.fmt-md-check]
+description = "Check Markdown formatting"
+run = "prettier --check '**/*.md'"
+
+[tasks.lint-sh]
+description = "Check shell scripts and Git hooks"
+run = "shellcheck tools/*.sh .github/*.sh .githooks/*"
+
+[tasks.lint-workflows]
+description = "Lint GitHub Actions workflows"
+run = "actionlint"

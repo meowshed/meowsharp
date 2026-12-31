@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+# SPDX-License-Identifier: Apache-2.0
+
+# Refuses a message that mentions Claude or credits an AI tool. Git's own
+# comment lines don't count.
+set -euo pipefail
+grep -v '^#' "$1" | "$(git rev-parse --show-toplevel)/tools/check-attribution.sh"

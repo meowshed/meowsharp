@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+# SPDX-License-Identifier: Apache-2.0
+
+# Checks the staged Markdown's formatting and refuses whitespace errors, so a
+# commit waits about a second. `mise run verify` checks C# and everything else.
+# Install with `mise run hooks`.
+set -uo pipefail
+
+failed=0
+fail() {
+  echo "pre-commit: $1" >&2
+  failed=1
+}
+
+git diff --cached --check || fail "whitespace errors"
+
+while IFS= read -r -d '' path; do
+  command -v prettier > /dev/null || {
+    echo "pre-commit: prettier isn't on PATH; run \`mise install\`" >&2
+    exit 1
+  }
+  staged=$(git show ":$path")
+  formatted=$(prettier --stdin-filepath "$path" <<< "$staged") || {
+    fail "prettier can't parse $path"
+    continue
+  }
+  [ "$formatted" = "$staged" ] || fail "$path isn't formatted; run \`mise run fmt-md\`"
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.md')
+
+exit "$failed"

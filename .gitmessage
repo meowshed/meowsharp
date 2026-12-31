@@ -1,0 +1,13 @@
+# <type>(<scope>): <description>   (72 characters at most, PR suffix included)
+#
+# Types: feat fix perf docs refactor test chore build ci
+#
+# Scopes: workspace scripting edits daemon cli mcp skills
+#         refactorings agents testing docs ci deps
+#
+# Body (optional): why, where the change doesn't make it evident.
+#
+# Closes #<issue>   (only when the complete task lands)
+# Refs: #<issue>
+# Add your own DCO trailer with git commit --signoff.
+# Don't mention Claude or credit an AI tool; the commit-msg hook refuses it.

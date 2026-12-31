@@ -1,0 +1,5 @@
+{
+  "ignores": ["**/node_modules/**"],
+  "gitignore": true,
+  "customRules": ["./tools/markdownlint/prose-line-length.mjs"],
+}
