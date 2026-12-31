@@ -8,6 +8,7 @@ namespace MeowSharp.Protocol;
 /// <summary>What a client asks the daemon.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(StatusRequest), "status")]
+[JsonDerivedType(typeof(RunRequest), "run")]
 [JsonDerivedType(typeof(StopRequest), "stop")]
 public abstract record Request;
 
@@ -15,12 +16,25 @@ public abstract record Request;
 /// <param name="Path">An absolute path of a solution, a project, or a directory in or above which one is.</param>
 public sealed record StatusRequest(string Path) : Request;
 
+/// <summary>Runs C# against the solution at a path.</summary>
+/// <param name="Path">The same as for <see cref="StatusRequest"/>.</param>
+/// <param name="Code">The statements to run. A last expression without a semicolon is the result.</param>
+/// <param name="Session">The session that remembers earlier inputs, or null to remember nothing.</param>
+/// <param name="Reset">Whether to forget the session's earlier inputs first.</param>
+/// <param name="TimeoutSeconds">How long the code may run, without the time to load the solution.</param>
+public sealed record RunRequest(string Path, string Code, string? Session, bool Reset, int TimeoutSeconds) : Request
+{
+    /// <summary>The time limit for clients that don't choose one. It is below the 60 seconds some MCP clients wait.</summary>
+    public const int DefaultTimeoutSeconds = 50;
+}
+
 /// <summary>Ends the daemon.</summary>
 public sealed record StopRequest : Request;
 
 /// <summary>What the daemon answers.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(StatusResponse), "status")]
+[JsonDerivedType(typeof(RunResponse), "run")]
 [JsonDerivedType(typeof(StoppingResponse), "stopping")]
 [JsonDerivedType(typeof(ErrorResponse), "error")]
 public abstract record Response;
@@ -43,6 +57,29 @@ public sealed record StatusResponse(
 /// <param name="Documents">How many C# files it compiles, without the generated ones under its obj directory.</param>
 /// <param name="Types">How many types these files declare.</param>
 public sealed record LoadedProject(string Name, int Documents, int Types);
+
+/// <summary>How a run ended.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RunOutcome>))]
+public enum RunOutcome
+{
+    /// <summary>The code ran to its end.</summary>
+    Completed,
+
+    /// <summary>The code doesn't compile. Nothing ran.</summary>
+    CompileError,
+
+    /// <summary>The code threw an exception.</summary>
+    Exception,
+
+    /// <summary>The code ran longer than allowed.</summary>
+    TimedOut,
+}
+
+/// <summary>What came of a run.</summary>
+/// <param name="Outcome">How it ended.</param>
+/// <param name="Text">What the code printed and its result, or the errors.</param>
+/// <param name="Notes">What the reader has to know to trust the text: incomplete loading, old values, cut output.</param>
+public sealed record RunResponse(RunOutcome Outcome, string Text, IReadOnlyList<string> Notes) : Response;
 
 /// <summary>The daemon is about to end.</summary>
 public sealed record StoppingResponse : Response;

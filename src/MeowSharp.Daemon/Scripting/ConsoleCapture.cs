@@ -1,0 +1,31 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+
+namespace MeowSharp.Daemon.Scripting;
+
+/// <summary>Sends what a script writes to the console into its own answer.</summary>
+internal sealed class ConsoleCapture : TextWriter
+{
+    private static readonly AsyncLocal<TextWriter?> Current = new();
+
+    private ConsoleCapture()
+    {
+    }
+
+    public override Encoding Encoding => Encoding.UTF8;
+
+    /// <summary>Takes over the console of this process. Call it once, before any script runs.</summary>
+    public static void Install() => Console.SetOut(new ConsoleCapture());
+
+    /// <summary>From here on, the current flow of execution and what it starts write to the target.</summary>
+    /// <param name="target">A writer that any thread may use.</param>
+    public static void Redirect(TextWriter target) => Current.Value = target;
+
+    public override void Write(char value) => Current.Value?.Write(value);
+
+    public override void Write(string? value) => Current.Value?.Write(value);
+
+    public override void Write(char[] buffer, int index, int count) => Current.Value?.Write(buffer, index, count);
+}

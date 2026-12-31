@@ -9,5 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An MCP server with one tool, `csharp`, and the command
+  `meowsharp run`. Both run C# in a session that remembers earlier
+  inputs.
 - A daemon that loads a solution and keeps it current.
   `meowsharp status` shows what is loaded, and `meowsharp stop` ends it.

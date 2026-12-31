@@ -1,0 +1,216 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Reflection;
+using System.Runtime.Loader;
+using MeowSharp.Protocol;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace MeowSharp.Daemon.Scripting;
+
+/// <summary>The memory of a REPL: each input can use what the earlier ones declared.</summary>
+/// <remarks>
+/// Every input is compiled as the continuation of the one before and loaded into one collectible context, so closing
+/// the session frees all of it. One input runs at a time.
+/// </remarks>
+internal sealed class Session(string root) : IDisposable
+{
+    private const int MaxAnswer = 30_000;
+
+    // How long a cancelled script gets to end. Code outside the script may not look at the token.
+    private static readonly TimeSpan Grace = TimeSpan.FromSeconds(3);
+
+    private static readonly CSharpParseOptions ParseOptions =
+        new(LanguageVersion.Latest, kind: SourceCodeKind.Script);
+
+    private static readonly CSharpCompilationOptions Options = new(
+        OutputKind.DynamicallyLinkedLibrary,
+        // Optimized code loses the line where an exception was thrown.
+        optimizationLevel: OptimizationLevel.Debug,
+        usings:
+        [
+            "System", "System.Collections.Generic", "System.Collections.Immutable", "System.IO", "System.Linq",
+            "System.Text", "System.Text.RegularExpressions", "System.Threading", "System.Threading.Tasks",
+            "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp", "Microsoft.CodeAnalysis.CSharp.Syntax",
+            "Microsoft.CodeAnalysis.Diagnostics", "Microsoft.CodeAnalysis.Editing", "Microsoft.CodeAnalysis.FindSymbols",
+            "Microsoft.CodeAnalysis.FlowAnalysis", "Microsoft.CodeAnalysis.Formatting", "Microsoft.CodeAnalysis.Operations",
+            "Microsoft.CodeAnalysis.Rename", "Microsoft.CodeAnalysis.Simplification", "Microsoft.CodeAnalysis.Text",
+        ]);
+
+    private static readonly Lazy<MetadataReference[]> References = new(() =>
+        [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Where(File.Exists)
+            .Select(f => MetadataReference.CreateFromFile(f))]);
+
+    private readonly SemaphoreSlim _gate = new(1);
+    private readonly AssemblyLoadContext _context = new("session", isCollectible: true);
+    private readonly string _id = $"s{Guid.NewGuid():N}";
+    private readonly ScriptGlobals _globals = new() { Root = root };
+
+    // The version of the code that each remembered name was computed from.
+    private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
+    private CSharpCompilation? _last;
+    private object?[] _state = [];
+    private int _inputs;
+
+    /// <summary>When the session was last used.</summary>
+    public DateTime LastUsed { get; private set; } = DateTime.UtcNow;
+
+    /// <summary>Whether an input is running.</summary>
+    public bool IsBusy => _gate.CurrentCount == 0;
+
+    /// <summary>Whether a script didn't end when it was told to. Such a session can't be used any more.</summary>
+    public bool IsStuck { get; private set; }
+
+    /// <summary>Keeps the session from being closed as idle.</summary>
+    public void Touch() => LastUsed = DateTime.UtcNow;
+
+    public async Task<RunResponse> RunAsync(
+        string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Touch();
+            return await RunInputAsync(code, snapshot, timeout, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Touch();
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Lets the memory go once nothing runs in it. A running input may finish.</summary>
+    public void Dispose() => _context.Unload();
+
+    private async Task<RunResponse> RunInputAsync(
+        string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var tree = CSharpSyntaxTree.ParseText(code, ParseOptions, $"input {_inputs + 1}", System.Text.Encoding.UTF8, cancellationToken);
+        var compilation = CSharpCompilation.CreateScriptCompilation(
+            $"{_id}_{++_inputs}", tree, References.Value, Options, _last, typeof(object), typeof(ScriptGlobals));
+        var model = compilation.GetSemanticModel(tree);
+        if (CompileErrors.Describe(model, compilation.GetDiagnostics(cancellationToken)) is { } errors)
+        {
+            return new RunResponse(RunOutcome.CompileError, errors, []);
+        }
+
+        var notes = Notes(tree, snapshot);
+        var root = await tree.GetRootAsync(cancellationToken).ConfigureAwait(false);
+        var guarded = compilation.ReplaceSyntaxTree(
+            tree, tree.WithRootAndOptions(new GuardRewriter(model).Visit(root), ParseOptions));
+        var entry = Load(guarded, cancellationToken);
+
+        _globals.Solution = snapshot.Solution;
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        time.CancelAfter(timeout);
+        _globals.Cancellation = time.Token;
+
+        object?[] state = _state is [] ? [_globals, null] : [.. _state, null];
+        var answer = new AnswerText(MaxAnswer);
+        var run = Task.Run(() => ScriptGuard.RunAsync(() => ExecuteAsync(entry, state, answer), time.Token), CancellationToken.None);
+        var outcome = RunOutcome.Completed;
+        try
+        {
+            await run.WaitAsync(timeout + Grace, cancellationToken).ConfigureAwait(false);
+            _state = state;
+            _last = guarded;
+            Remember(guarded, snapshot.Version);
+        }
+        catch (Exception) when (!run.IsCompleted)
+        {
+            IsStuck = true;
+            cancellationToken.ThrowIfCancellationRequested();
+            outcome = RunOutcome.TimedOut;
+            await answer.WriteLineAsync("The code didn't stop when its time was up and still runs. The session is lost.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (time.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            outcome = RunOutcome.TimedOut;
+            await answer.WriteLineAsync($"Stopped after {timeout.TotalSeconds} seconds. Nothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            outcome = RunOutcome.Exception;
+            await answer.WriteLineAsync($"{Describe(e)}\nNothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (answer.Total > MaxAnswer)
+        {
+            notes.Add($"The output was cut: {MaxAnswer} of {answer.Total} characters are shown. Select less, or count first.");
+        }
+
+        return new RunResponse(outcome, answer.ToString(), notes);
+    }
+
+    private async Task<bool> ExecuteAsync(MethodInfo entry, object?[] state, AnswerText answer)
+    {
+        ConsoleCapture.Redirect(answer);
+        var result = await entry.CreateDelegate<Func<object?[], Task<object?>>>()(state).ConfigureAwait(false);
+
+        // A lazy result runs code of the script, so it is written under the same guard. No result writes nothing.
+        if (result is not null || answer.Total == 0)
+        {
+            new ResultWriter(_globals.Root).Write(result, answer);
+        }
+
+        return true;
+    }
+
+    private MethodInfo Load(CSharpCompilation compilation, CancellationToken cancellationToken)
+    {
+        using var assembly = new MemoryStream();
+        using var symbols = new MemoryStream();
+        var emitted = compilation.Emit(assembly, symbols, cancellationToken: cancellationToken);
+        if (!emitted.Success)
+        {
+            var error = emitted.Diagnostics.First(d => d.Severity == DiagnosticSeverity.Error);
+            throw new InvalidOperationException($"MeowSharp's guard broke the script, which is a bug of MeowSharp: {error}");
+        }
+
+        assembly.Position = 0;
+        symbols.Position = 0;
+        var entry = compilation.GetEntryPoint(cancellationToken)!;
+        return _context.LoadFromStream(assembly, symbols)
+            .GetType(entry.ContainingType.MetadataName)!
+            .GetMethod(entry.MetadataName, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+    }
+
+    private void Remember(CSharpCompilation compilation, int version)
+    {
+        foreach (var field in compilation.ScriptClass!.GetMembers().OfType<IFieldSymbol>().Where(f => f.CanBeReferencedByName))
+        {
+            _names[field.Name] = version;
+        }
+    }
+
+    private List<string> Notes(SyntaxTree tree, SolutionSnapshot snapshot)
+    {
+        var old = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Select(n => n.Identifier.ValueText)
+            .Where(n => _names.TryGetValue(n, out var version) && version != snapshot.Version)
+            .Distinct()
+            .ToList();
+        List<string> notes = [.. snapshot.Problems.Select(p => $"INCOMPLETE: {p}")];
+        if (old.Count > 0)
+        {
+            notes.Add($"OLD CODE: the code has changed since {string.Join(", ", old)} got a value. Compute it again if it describes the code.");
+        }
+
+        return notes;
+    }
+
+    private static string Describe(Exception exception)
+    {
+        var cause = exception is AggregateException { InnerExceptions: [var only] } ? only : exception;
+        var frame = new System.Diagnostics.StackTrace(cause, fNeedFileInfo: true).GetFrames()
+            .FirstOrDefault(f => f.GetFileName()?.StartsWith("input ", StringComparison.Ordinal) == true);
+        var place = frame is null ? "" : $" at line {frame.GetFileLineNumber()} of {frame.GetFileName()}";
+        return $"{cause.GetType().Name}{place}: {cause.Message}";
+    }
+}

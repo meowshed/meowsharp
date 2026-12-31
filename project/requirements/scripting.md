@@ -1,0 +1,62 @@
+---
+artifact: requirements
+topic: scripting
+revised: 2026-12-31
+---
+
+# Scripting requirements
+
+## REQ-0006
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [ tests/MeowSharp.EndToEnd.Tests/McpTests.cs,
+  tests/MeowSharp.EndToEnd.Tests/SessionTests.cs, ]
+
+The MCP server MUST have exactly one tool. It runs C# in a session, and
+what one input declares MUST be usable in the next.
+
+## REQ-0007
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/SessionTests.cs]
+
+An input that fails MUST return the line and the reason, and MUST leave
+the names of the session as they were.
+
+## REQ-0008
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/RunawayTests.cs]
+
+An endless loop or recursion in the code of a script MUST NOT end or
+block the daemon.
+
+## REQ-0009
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/SessionTests.cs]
+
+An answer MUST say when its output was cut and when it uses a variable
+from older code.
+
+## REQ-0010
+
+- class: non-functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/SessionMemoryTests.cs]
+
+A closed session MUST free the memory of its code.

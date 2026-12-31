@@ -1,0 +1,68 @@
+---
+id: SPC-0002
+artifact: spec
+status: live
+revised: 2026-12-31
+states: [REQ-0006, REQ-0007, REQ-0008, REQ-0009, REQ-0010]
+---
+
+# Scripts and sessions
+
+## Status
+
+Implemented in `MeowSharp.Daemon/Scripting`. The MCP tool `csharp` and
+the command `meowsharp run` use it.
+
+## Scope
+
+How the daemon compiles, runs, and stops C# and what an answer holds.
+Previewing and safely writing changes isn't covered yet: a script that
+writes files does so directly.
+
+## Boundary
+
+Clients send a `RunRequest` and get a `RunResponse`. A script sees
+`ScriptGlobals`, .NET, and the public API of Roslyn.
+
+## Behaviour
+
+### Sessions
+
+A session belongs to a solution and a name. Each connection of an MCP
+client to its server has one session. `meowsharp run` without a name
+remembers nothing. A session closes on a reset, after 30 minutes without
+use, and with the daemon.
+
+Each input continues the compilation of the one before it. All of them
+load into one collectible context, so closing the session frees them.
+Inputs of one session run one at a time, and sessions run in parallel.
+An input that fails adds no names, but its effects stay.
+
+`Solution` is the code on disk when the input begins. It doesn't change
+while the input runs, even when the input writes files.
+
+### Stopping
+
+Scripts run inside the daemon, next to the loaded solution. Before a
+script runs, each of its loops and functions gets a check that ends it
+when its time is up or the stack is almost full. The time is 50 seconds
+unless the request says otherwise.
+
+Code outside the script, such as a long call into Roslyn, stops only if
+it got the `Cancellation` token. If it doesn't stop within 3 seconds,
+the session is lost and the answer says so. This guards against
+mistakes, not against hostile code.
+
+### Answers
+
+A sequence prints one item per line. Symbols, syntax, and diagnostics
+print with their file and line. An answer holds 30,000 characters.
+
+A compile error comes with the members or overloads that exist. Notes
+name an incomplete load, cut output, and variables that got their value
+before the code changed.
+
+### Journal
+
+`MEOWSHARP_JOURNAL` names a file to which the daemon appends each run
+with its code, outcome, and times. Without it nothing is recorded.
