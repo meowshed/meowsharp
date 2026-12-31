@@ -3,5 +3,7 @@
   <PropertyGroup>
     <!-- Test classes are public for the runner only, so they need no documentation. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Test names are sentences with underscores, and a test runner has no context to go back to. -->
+    <NoWarn>$(NoWarn);CA1707;CA2007</NoWarn>
   </PropertyGroup>
 </Project>

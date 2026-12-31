@@ -8,7 +8,8 @@ a REPL over them. An MCP server with a single tool and a command line
 both send it C# that searches, analyzes, or changes the code. Agent
 skills teach agents how.
 
-MeowSharp is an early experiment: nothing is implemented yet. Read the
+MeowSharp is an early experiment: so far the daemon loads a solution and
+keeps it current, but runs no scripts. Read the
 [vision](project/vision.md) for where it is going, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.
 

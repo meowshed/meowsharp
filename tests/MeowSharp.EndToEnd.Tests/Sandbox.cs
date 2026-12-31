@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
+namespace MeowSharp.EndToEnd.Tests;
+
+/// <summary>What a command printed and how it ended.</summary>
+internal sealed record Outcome(int ExitCode, string Output, string Error);
+
+/// <summary>A project in a temporary directory, with a daemon that no other test uses.</summary>
+internal sealed partial class Sandbox : IAsyncDisposable
+{
+    private readonly string _channel = $"test-{Guid.NewGuid():N}"[..20];
+    private readonly int _idleSeconds;
+
+    public Sandbox(int idleSeconds = 60)
+    {
+        _idleSeconds = idleSeconds;
+        Root = Directory.CreateTempSubdirectory("meowsharp-").FullName;
+
+        // Nothing above the temporary directory may take part.
+        Write("Directory.Build.props", "<Project />");
+        Write("Directory.Build.targets", "<Project />");
+        Write("Directory.Packages.props", "<Project />");
+        Write("App/App.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net11.0</TargetFramework>
+              </PropertyGroup>
+            </Project>
+            """);
+        Write("App/First.cs", "class First;");
+    }
+
+    public string Root { get; }
+
+    public void Write(string file, string text)
+    {
+        var path = Path.Combine(Root, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+
+    public Task<Outcome> StatusAsync() => MeowSharpAsync("status", Path.Combine(Root, "App"));
+
+    public Task<Outcome> MeowSharpAsync(params string[] arguments) =>
+        RunAsync("dotnet", [Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"), .. arguments]);
+
+    /// <summary>Runs a command that has to succeed.</summary>
+    public async Task ExpectAsync(string program, params string[] arguments)
+    {
+        var outcome = await RunAsync(program, arguments);
+        Assert.True(outcome.ExitCode == 0, $"{program} {string.Join(' ', arguments)}: {outcome}");
+    }
+
+    public Process Start(string program, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(program, arguments)
+        {
+            WorkingDirectory = Root,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment["MEOWSHARP_CHANNEL"] = _channel;
+        start.Environment["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}";
+        return Process.Start(start)!;
+    }
+
+    public static int DaemonOf(Outcome status)
+    {
+        var match = DaemonLine().Match(status.Output);
+        Assert.True(match.Success, status.ToString());
+        return int.Parse(match.Groups[1].Value, null);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await MeowSharpAsync("stop");
+        Directory.Delete(Root, recursive: true);
+    }
+
+    [GeneratedRegex(@"^daemon (\d+),", RegexOptions.Multiline)]
+    private static partial Regex DaemonLine();
+
+    private async Task<Outcome> RunAsync(string program, string[] arguments)
+    {
+        using var process = Start(program, arguments);
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return new Outcome(process.ExitCode, await output, await error);
+    }
+}

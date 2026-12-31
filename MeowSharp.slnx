@@ -1,1 +1,10 @@
-<Solution />
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MeowSharp.Daemon/MeowSharp.Daemon.csproj" />
+    <Project Path="src/MeowSharp.Protocol/MeowSharp.Protocol.csproj" />
+    <Project Path="src/MeowSharp/MeowSharp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MeowSharp.EndToEnd.Tests/MeowSharp.EndToEnd.Tests.csproj" />
+  </Folder>
+</Solution>

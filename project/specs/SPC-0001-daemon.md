@@ -1,0 +1,72 @@
+---
+id: SPC-0001
+artifact: spec
+status: live
+revised: 2026-12-31
+states: [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005]
+---
+
+# The daemon and its solutions
+
+## Status
+
+Implemented in `MeowSharp.Daemon` and `MeowSharp.Protocol`. The commands
+`status` and `stop` of `MeowSharp` use it.
+
+## Scope
+
+How the daemon starts and ends, how clients talk to it, and how it loads
+solutions and keeps them current. Running scripts isn't covered yet.
+
+## Boundary
+
+Clients use `DaemonConnection` and the messages of `MeowSharp.Protocol`.
+Inside the daemon, `SolutionStore` gives out immutable snapshots.
+
+## Behaviour
+
+### Start and end
+
+There is one program, `meowsharp`. Its hidden command `daemon` runs the
+daemon, and only that command loads Roslyn. A client that can't connect
+starts the daemon and tries again for 20 seconds. The daemon holds a
+lock file while it runs. One that finds the lock taken exits at once.
+
+Each user and each build of MeowSharp has a channel of its own, a named
+pipe that accepts only the same user. On Unix it is a socket in `/tmp`.
+
+The daemon ends on `stop`, on `SIGTERM`, or after 15 minutes without
+connections. `MEOWSHARP_IDLE_SECONDS` changes that time. `SIGINT` and
+`SIGHUP` don't end it, because they are meant for the client that
+started it.
+
+### Messages
+
+A connection carries requests one after another, each a line of JSON,
+and stays open as long as the client wants. Closing it cancels the
+running request.
+
+### Loading
+
+A path means the file it names, or for a directory the solution in the
+nearest directory at or above it, and otherwise the nearest project.
+Several candidates in one directory are an error that lists them.
+
+### Staying current
+
+Before each request the daemon compares the files on disk with what it
+read. It doesn't watch files, because watchers lose events when many
+files change at once.
+
+- When only the text of files changed, it replaces these texts.
+- When a C# file was added or removed, or a project file, a shared
+  MSBuild file, or the result of a restore changed, it loads the whole
+  solution again.
+
+A C# file that isn't part of any project also causes a reload. An
+imported MSBuild file with an unusual name is not noticed.
+
+### Incomplete solutions
+
+An answer lists the failures that MSBuild reports, projects without
+references or without a restore, and projects in another language.
