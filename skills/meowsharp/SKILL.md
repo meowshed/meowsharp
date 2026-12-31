@@ -117,6 +117,8 @@ await ApplyAsync(changed)
   exists, and `typeof(Renamer).GetMethods()` lists the rest.
 - **Notes** at the end of an answer count. After `INCOMPLETE`, a search
   that finds nothing proves nothing. Run `dotnet restore` first.
+- **`await (`** inside a block is read as a call of a method `await`.
+  Await the inner task into a variable first.
 - **Long answers are cut.** Count first, then select.
 - **Order.** Roslyn returns references and documents in any order. Sort
   what you compare or show.
