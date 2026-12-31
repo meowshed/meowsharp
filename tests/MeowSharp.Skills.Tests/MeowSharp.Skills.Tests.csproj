@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../src/MeowSharp/MeowSharp.csproj" />
+    <Compile Include="../MeowSharp.EndToEnd.Tests/Sandbox.cs" />
+    <!-- The project that the examples run on. The tests copy it. -->
+    <Compile Remove="Shop/**" />
+    <Content Include="Shop/**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../skills/**" LinkBase="skills" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -101,6 +101,25 @@ public sealed class NamedCodeTests : ChangeTestBase
     }
 
     [Fact]
+    public async Task Built_syntax_is_formatted_and_the_code_around_it_is_not()
+    {
+        await using var sandbox = await CreateAsync();
+        sandbox.Write("App/First.cs", "class First\n{\n    void Odd( ) {  }\n    void Run(string path) { }\n}\n");
+
+        await RunAsync(sandbox, """
+            var run = await FindAsync("First.Run");
+            var editor = new SolutionEditor(Solution);
+            var file = await editor.GetDocumentEditorAsync(Doc("First.cs", Solution).Id);
+            file.AddParameter(
+                await run.DeclaringSyntaxReferences[0].GetSyntaxAsync(),
+                file.Generator.ParameterDeclaration("depth", SyntaxFactory.ParseTypeName("System.Int32").WithAdditionalAnnotations(Simplifier.Annotation)));
+            await ApplyAsync(editor.GetChangedSolution());
+            """);
+
+        Assert.Equal("class First\n{\n    void Odd( ) {  }\n    void Run(string path, int depth) { }\n}\n", sandbox.Read("App/First.cs"));
+    }
+
+    [Fact]
     public async Task An_edit_reaches_every_target_framework()
     {
         await using var sandbox = new Sandbox();

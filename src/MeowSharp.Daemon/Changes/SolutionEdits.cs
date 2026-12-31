@@ -3,6 +3,8 @@
 
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Formatting;
+using Microsoft.CodeAnalysis.Simplification;
 using Microsoft.CodeAnalysis.Text;
 
 namespace MeowSharp.Daemon.Changes;
@@ -33,13 +35,14 @@ internal static class SolutionEdits
     }
 
     /// <summary>
-    /// The solution as it will be on disk: every document has a path, all documents of a file have the same text, and
+    /// The solution as it will be on disk: every document has a path, built syntax is
+    /// formatted, all documents of a file have the same text, and
     /// encodings and line endings are those of the old file.
     /// </summary>
     public static async Task<Solution> CompleteAsync(Solution changed, CancellationToken cancellationToken)
     {
         var origin = SnapshotMarker.OriginOf(changed);
-        changed = AddPaths(changed);
+        changed = await CleanUpAsync(origin, AddPaths(changed), cancellationToken).ConfigureAwait(false);
         var old = origin.ByFile();
         foreach (var (path, documents) in changed.ByFile())
         {
@@ -75,6 +78,24 @@ internal static class SolutionEdits
                     changed = changed.AddDocument(DocumentId.CreateNewId(other.Id), documents[0].Name, text, documents[0].Folders, path);
                 }
             }
+        }
+
+        return changed;
+    }
+
+    // Syntax that a script builds has no spaces until something formats it, and long names where short ones do. This
+    // changes only what the annotations of Roslyn's factories and editors mark, not the code around it.
+    private static async Task<Solution> CleanUpAsync(Solution origin, Solution changed, CancellationToken cancellationToken)
+    {
+        var edited = changed.GetChanges(origin).GetProjectChanges()
+            .SelectMany(p => p.GetChangedDocuments().Concat(p.GetAddedDocuments())).ToList();
+        foreach (var id in edited)
+        {
+            var document = changed.GetDocument(id)!;
+            document = await Simplifier.ReduceAsync(document, Simplifier.Annotation, cancellationToken: cancellationToken).ConfigureAwait(false);
+            document = await Formatter.FormatAsync(document, Formatter.Annotation, cancellationToken: cancellationToken).ConfigureAwait(false);
+            document = await Formatter.FormatAsync(document, SyntaxAnnotation.ElasticAnnotation, cancellationToken: cancellationToken).ConfigureAwait(false);
+            changed = document.Project.Solution;
         }
 
         return changed;
