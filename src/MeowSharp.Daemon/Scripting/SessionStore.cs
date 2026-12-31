@@ -16,14 +16,15 @@ internal sealed class SessionStore : IDisposable
     private readonly Dictionary<(string Solution, string Name), Session> _sessions = [];
     private readonly SolutionStore _solutions;
     private readonly Journal? _journal;
-    private readonly Timer _sweep;
+    private readonly TimeProvider _time;
+    private readonly ITimer _sweep;
 
-    public SessionStore(SolutionStore solutions, Journal? journal)
+    public SessionStore(SolutionStore solutions, Journal? journal, TimeProvider time)
     {
         _solutions = solutions;
         _journal = journal;
-        _sweep = new Timer(_ => CloseIdle(), null, SweepInterval, SweepInterval);
-        ConsoleCapture.Install();
+        _time = time;
+        _sweep = time.CreateTimer(_ => CloseIdle(), null, SweepInterval, SweepInterval);
     }
 
     public async Task<RunResponse> RunAsync(RunRequest request, CancellationToken cancellationToken)
@@ -65,13 +66,15 @@ internal sealed class SessionStore : IDisposable
         }
     }
 
-    private static Session Create(LoadedSolution loaded) => new(
+    private Session Create(LoadedSolution loaded) => new(
         Path.GetDirectoryName(loaded.Path)!,
+        _time,
         async cancellationToken => (await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false)).Solution);
 
     private Session Get(LoadedSolution loaded, string name, bool reset)
     {
-        var key = (loaded.Path, name); lock (_gate)
+        var key = (loaded.Path, name);
+        lock (_gate)
         {
             if (_sessions.TryGetValue(key, out var session))
             {
@@ -93,7 +96,7 @@ internal sealed class SessionStore : IDisposable
     {
         lock (_gate)
         {
-            foreach (var (key, session) in _sessions.Where(s => !s.Value.IsBusy && DateTime.UtcNow - s.Value.LastUsed > MaxIdle).ToList())
+            foreach (var (key, session) in _sessions.Where(s => !s.Value.IsBusy && _time.GetUtcNow() - s.Value.LastUsed > MaxIdle).ToList())
             {
                 _sessions.Remove(key);
                 session.Dispose();

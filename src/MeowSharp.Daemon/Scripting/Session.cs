@@ -15,7 +15,7 @@ namespace MeowSharp.Daemon.Scripting;
 /// Every input is compiled as the continuation of the one before and loaded into one collectible context, so closing
 /// the session frees all of it. One input runs at a time.
 /// </remarks>
-internal sealed class Session(string root, Func<CancellationToken, Task<Solution>> reload) : IDisposable
+internal sealed class Session(string root, TimeProvider time, Func<CancellationToken, Task<Solution>> reload) : IDisposable
 {
     private const int MaxAnswer = 30_000;
 
@@ -57,7 +57,7 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
     private int _inputs;
 
     /// <summary>When the session was last used.</summary>
-    public DateTime LastUsed { get; private set; } = DateTime.UtcNow;
+    public DateTimeOffset LastUsed { get; private set; } = time.GetUtcNow();
 
     /// <summary>Whether an input is running.</summary>
     public bool IsBusy => _gate.CurrentCount == 0;
@@ -66,7 +66,7 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
     public bool IsStuck { get; private set; }
 
     /// <summary>Keeps the session from being closed as idle.</summary>
-    public void Touch() => LastUsed = DateTime.UtcNow;
+    public void Touch() => LastUsed = time.GetUtcNow();
 
     public async Task<RunResponse> RunAsync(
         string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)

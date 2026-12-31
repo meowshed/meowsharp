@@ -38,7 +38,8 @@ public static class DaemonProcess
 
         log.Write($"Started process {Environment.ProcessId} on {DaemonChannel.PipeName}.");
         using var solutions = new SolutionStore(log);
-        using var sessions = new SessionStore(solutions, Journal.FromEnvironment());
+        ConsoleCapture.Install();
+        using var sessions = new SessionStore(solutions, Journal.FromEnvironment(), TimeProvider.System);
         await new DaemonServer(solutions, sessions, log, IdleTimeout()).RunAsync(stop).ConfigureAwait(false);
         log.Write("Ended.");
         return 0;
