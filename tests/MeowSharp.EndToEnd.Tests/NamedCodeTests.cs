@@ -33,16 +33,17 @@ public sealed class NamedCodeTests : ChangeTestBase
     {
         await using var sandbox = await CreateAsync();
         sandbox.Write("App/First.cs", Shop);
+        sandbox.Write("App/Line.cs", "class Line;");
 
         var found = await RunAsync(sandbox, """
-            foreach (var name in new[] { "Order", "Shop.Order", "Order._count", "Line._count", "Order.Submit(string)", "Order.Order" })
+            foreach (var name in new[] { "Order", "Shop.Order", "Order._count", "Line._count", "Order.Submit(string)", "Order.Order", "Line" })
                 Console.WriteLine((await FindAsync(name)).Locations[0].GetLineSpan().StartLinePosition.Line + 1);
             """);
         var ambiguous = await sandbox.RunCodeAsync("await FindAsync(\"Order.Submit\")");
         var misspelled = await sandbox.RunCodeAsync("await SourceAsync(\"Order.Sumbit\")");
         var unknown = await sandbox.RunCodeAsync("await FindAsync(\"Ordr\")");
 
-        Assert.Equal("4\n4\n6\n18\n13\n8\n", found);
+        Assert.Equal("4\n4\n6\n18\n13\n8\n1\n", found);
         Assert.Contains("ambiguous", ambiguous.Error, StringComparison.Ordinal);
         Assert.Contains("  Order.Submit(string) at First.cs:13", ambiguous.Error, StringComparison.Ordinal);
         Assert.Contains("Nothing is named Order.Sumbit. The most similar names:\n  Order.Submit() at First.cs:11", misspelled.Error, StringComparison.Ordinal);

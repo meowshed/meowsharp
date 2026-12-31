@@ -15,6 +15,10 @@ namespace MeowSharp.Daemon.Scripting;
 /// <param name="cancellationToken">Stops the search.</param>
 internal sealed class NamedCode(Solution solution, string root, CancellationToken cancellationToken)
 {
+    private static readonly SymbolDisplayFormat WithoutNamespace = new(
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypes,
+        memberOptions: SymbolDisplayMemberOptions.IncludeContainingType);
+
     private static readonly SymbolDisplayFormat WithoutParameters = new(
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
         memberOptions: SymbolDisplayMemberOptions.IncludeContainingType);
@@ -30,6 +34,13 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
 
         // A type can also be in a namespace of the same name.
         var found = named[isConstructor && named[true].Any()].ToList();
+
+        // Session is the type, although Request.Session ends in the same name.
+        if (found.Where(s => ShortName(s) == name).ToList() is [var exact])
+        {
+            return exact;
+        }
+
         if (found.Count == 1)
         {
             return found[0];
@@ -111,6 +122,8 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
             solution,
             (s, p) => s.AddDocument(DocumentId.CreateNewId(p.Id), Path.GetFileName(path), SourceText.From(text), folders, path));
     }
+
+    private static string ShortName(ISymbol symbol) => symbol.ToDisplayString(WithoutNamespace);
 
     private static string SimpleName(string name)
     {
