@@ -104,6 +104,7 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
         var guarded = compilation.ReplaceSyntaxTree(
             tree, tree.WithRootAndOptions(new GuardRewriter(model).Visit(root), ParseOptions));
         var entry = Load(guarded, cancellationToken);
+        var hasValue = HasValue(root, model);
 
         _globals.Solution = snapshot.Solution;
         _globals.BuildMessages = snapshot.BuildMessages;
@@ -114,7 +115,7 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
 
         object?[] state = _state is [] ? [_globals, null] : [.. _state, null];
         var answer = new AnswerText(MaxAnswer);
-        var run = Task.Run(() => ScriptGuard.RunAsync(() => ExecuteAsync(entry, state, answer), time.Token), CancellationToken.None);
+        var run = Task.Run(() => ScriptGuard.RunAsync(() => ExecuteAsync(entry, state, hasValue, answer), time.Token), CancellationToken.None);
         var outcome = RunOutcome.Completed;
         try
         {
@@ -151,15 +152,19 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
         return new RunResponse(outcome, answer.ToString(), notes);
     }
 
-    private async Task<bool> ExecuteAsync(MethodInfo entry, object?[] state, AnswerText answer)
+    private async Task<bool> ExecuteAsync(MethodInfo entry, object?[] state, bool hasValue, AnswerText answer)
     {
         ConsoleCapture.Redirect(answer);
         var result = await entry.CreateDelegate<Func<object?[], Task<object?>>>()(state).ConfigureAwait(false);
 
-        // A lazy result runs code of the script, so it is written under the same guard. No result writes nothing.
-        if (result is not null || answer.Total == 0)
+        // A lazy result runs code of the script, so it is written under the same guard.
+        if (hasValue)
         {
             new ResultWriter(_globals.Root).Write(result, answer);
+        }
+        else if (answer.Total == 0)
+        {
+            await answer.WriteLineAsync("(done, no value)").ConfigureAwait(false);
         }
 
         return true;
@@ -184,13 +189,21 @@ internal sealed class Session(string root, Func<CancellationToken, Task<Solution
             .GetMethod(entry.MetadataName, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
     }
 
+    // Only an expression at the end without a semicolon has a value, unless it is a call that returns nothing.
+    private static bool HasValue(SyntaxNode root, SemanticModel model) =>
+        root is CompilationUnitSyntax { Members: [.., GlobalStatementSyntax { Statement: ExpressionStatementSyntax { SemicolonToken.IsMissing: true } last }] }
+        && model.GetTypeInfo(last.Expression).Type is not { SpecialType: SpecialType.System_Void };
+
     private void Remember(CSharpCompilation compilation, int version)
     {
-        foreach (var field in compilation.ScriptClass!.GetMembers().OfType<IFieldSymbol>().Where(f => f.CanBeReferencedByName))
+        foreach (var field in compilation.ScriptClass!.GetMembers().OfType<IFieldSymbol>().Where(f => f.CanBeReferencedByName && CanDescribeCode(f.Type)))
         {
             _names[field.Name] = version;
         }
     }
+
+    // Numbers and texts would be named after every edit, and hardly ever matter.
+    private static bool CanDescribeCode(ITypeSymbol type) => type.SpecialType == SpecialType.None && type.TypeKind != TypeKind.Enum;
 
     private List<string> Notes(SyntaxTree tree, SolutionSnapshot snapshot)
     {

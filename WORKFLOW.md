@@ -54,7 +54,9 @@ it can, use the tool for C# changes in this repository:
 - Run the daemon from an installed build of a commit that passed
   `mise run verify`, not from the working tree, so that a broken change
   can't take away the tool that would fix it. `mise run dogfood`
-  installs that build, and `.mcp.json` runs it.
+  installs that build and ends the old daemon, and `.mcp.json` runs it.
+  A connected agent gets the new daemon with its next call. Reconnect it
+  when the messages between them or the description of the tool changed.
 - Each run is recorded in `artifacts/dogfood-journal.jsonl`. Use it to
   see which scripts fail.
 - When the tool fails, misleads, or takes more calls than it should,

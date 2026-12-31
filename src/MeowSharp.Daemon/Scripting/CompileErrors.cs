@@ -67,8 +67,7 @@ internal static class CompileErrors
             return type is null ? [] : model.LookupSymbols(name.SpanStart, type, includeReducedExtensionMethods: true)
                 .Where(s => s.CanBeReferencedByName)
                 .GroupBy(s => s.Name)
-                .OrderBy(g => Distance(g.Key, name.Identifier.ValueText)).ThenBy(g => g.Key, StringComparer.Ordinal)
-                .Take(MaxSuggestions)
+                .MostSimilar(name.Identifier.ValueText, g => g.Key)
                 .Select(g => g.First().ToDisplayString(Signature));
         }
 
@@ -81,25 +80,5 @@ internal static class CompileErrors
                 .Take(MaxSuggestions)
                 .Select(s => s!.ToDisplayString(Signature))
             : [];
-    }
-
-    /// <summary>The edit distance of two names, less for names that contain one another.</summary>
-    private static int Distance(string candidate, string wanted)
-    {
-        var row = Enumerable.Range(0, wanted.Length + 1).ToArray();
-        for (var i = 1; i <= candidate.Length; i++)
-        {
-            var diagonal = row[0];
-            row[0] = i;
-            for (var j = 1; j <= wanted.Length; j++)
-            {
-                var same = char.ToUpperInvariant(candidate[i - 1]) == char.ToUpperInvariant(wanted[j - 1]);
-                (diagonal, row[j]) = (row[j], Math.Min(Math.Min(row[j], row[j - 1]) + 1, diagonal + (same ? 0 : 1)));
-            }
-        }
-
-        var contained = candidate.Contains(wanted, StringComparison.OrdinalIgnoreCase)
-            || wanted.Contains(candidate, StringComparison.OrdinalIgnoreCase);
-        return contained ? row[^1] / 3 : row[^1];
     }
 }

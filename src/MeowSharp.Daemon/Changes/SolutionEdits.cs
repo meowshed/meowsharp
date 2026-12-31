@@ -59,7 +59,7 @@ internal static class SolutionEdits
                 throw new ArgumentException($"{path} belongs to several projects and was changed differently in them.");
             }
 
-            var model = before ?? await FirstTextAsync(documents[0].Project, path, cancellationToken).ConfigureAwait(false);
+            var model = before ?? await FirstTextAsync(origin.GetProject(documents[0].Project.Id), cancellationToken).ConfigureAwait(false);
             var text = LikeModel(edited[0], model);
             foreach (var document in documents)
             {
@@ -92,8 +92,8 @@ internal static class SolutionEdits
         return changed;
     }
 
-    private static async Task<SourceText?> FirstTextAsync(Project project, string except, CancellationToken cancellationToken) =>
-        project.Documents.FirstOrDefault(d => d.FilePath != except && !SourceFiles.IsBuildOutput(d.FilePath)) is { } document
+    private static async Task<SourceText?> FirstTextAsync(Project? project, CancellationToken cancellationToken) =>
+        project?.Documents.FirstOrDefault(d => !SourceFiles.IsBuildOutput(d.FilePath)) is { } document
             ? await document.GetTextAsync(cancellationToken).ConfigureAwait(false)
             : null;
 

@@ -56,12 +56,13 @@ mistakes, not against hostile code.
 
 ### Answers
 
+An input has a value when it ends in an expression without a semicolon.
 A sequence prints one item per line. Symbols, syntax, and diagnostics
 print with their file and line. An answer holds 30,000 characters.
 
 A compile error comes with the members or overloads that exist. Notes
 name an incomplete load, cut output, and variables that got their value
-before the code changed.
+before the code changed, except numbers and texts.
 
 ### Diagnostics
 

@@ -54,9 +54,12 @@ internal sealed class CSharpTool : IAsyncDisposable
           await DiagnosticsAsync(changedSolution)
           await DiagnosticsAsync(Solution.Projects.First(p => p.Name == "App"), DiagnosticSeverity.Info)
 
+        FindAsync takes the name of a type or member: "Order", "Order.Submit", "Order.Submit(string)". SourceAsync shows the
+        code of such a name, or of a file:
+          await SourceAsync("Order.Submit")
+
         Who calls a method:
-          var type = (await SymbolFinder.FindSourceDeclarationsAsync(Solution, "OrderService", false)).First() as INamedTypeSymbol;
-          var method = type.GetMembers("Submit").First();
+          var method = await FindAsync("OrderService.Submit");
           (await SymbolFinder.FindCallersAsync(method, Solution)).Select(c => (c.CallingSymbol, c.Locations.Count()))
 
         Every method longer than 60 lines:
@@ -68,6 +71,9 @@ internal sealed class CSharpTool : IAsyncDisposable
         errors and warnings that came and went. ApplyAsync writes all files or none, never over a file that changed in
         the meantime, and Solution then has the new code. File.WriteAllText has none of that.
           var changed = await Renamer.RenameSymbolAsync(Solution, method, new SymbolRenameOptions(), "Send");
+          changed = await ReplaceAsync("Order.Total", "old text", "new text", changed);
+          changed = await RewriteAsync("Order.Count", "    public int Count => _lines.Count;", changed);
+          changed = AddFile("src/App/Made.cs", "class Made;", changed);
           await DiffAsync(changed)
           await ApplyAsync(changed)
 

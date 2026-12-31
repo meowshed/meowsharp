@@ -42,3 +42,15 @@ file that changed since the script read it.
 
 A written file MUST keep its encoding, byte order mark, and line
 endings.
+
+## REQ-0016
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/NamedCodeTests.cs]
+
+A name that fits nothing or several things MUST be an error that lists
+names that exist, and a text to replace that isn't there exactly once
+MUST be an error.

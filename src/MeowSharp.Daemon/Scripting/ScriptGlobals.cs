@@ -83,7 +83,47 @@ public sealed class ScriptGlobals
         return report;
     }
 
-    /// <summary>What the calls of this run hav to tell the reader. Taking it empties it.</summary>
+    /// <summary>The type or member with a name such as `Order`, `Order.Submit`, or `Order.Submit(string)`.</summary>
+    /// <param name="name">The name. When it doesn't fit exactly one, the error lists those that exist.</param>
+    /// <param name="solution">Where to look, or null for <see cref="Solution"/>.</param>
+    public Task<ISymbol> FindAsync(string name, Solution? solution = null) => In(solution).FindAsync(name);
+
+    /// <summary>The code of a type, a member, or a file, with its place.</summary>
+    /// <param name="name">A name as for <see cref="FindAsync"/>, or the path of a file.</param>
+    /// <param name="solution">Where to look, or null for <see cref="Solution"/>.</param>
+    public Task<string> SourceAsync(string name, Solution? solution = null) => In(solution).SourceAsync(name);
+
+    /// <summary>A solution with a text replaced that is in the code of a name exactly once.</summary>
+    /// <param name="name">A name as for <see cref="FindAsync"/>, or the path of a file.</param>
+    /// <param name="old">The old text.</param>
+    /// <param name="new">The new text.</param>
+    /// <param name="solution">The solution to change, or null for <see cref="Solution"/>.</param>
+    public Task<Solution> ReplaceAsync(string name, string old, string @new, Solution? solution = null)
+    {
+        ArgumentNullException.ThrowIfNull(old);
+        ArgumentNullException.ThrowIfNull(@new);
+        return In(solution).ReplaceAsync(name, old, @new);
+    }
+
+    /// <summary>A solution with the whole declaration of a name replaced, including its comments and attributes.</summary>
+    /// <param name="name">A name as for <see cref="FindAsync"/>.</param>
+    /// <param name="code">The new code with its indentation, or nothing to remove the declaration.</param>
+    /// <param name="solution">The solution to change, or null for <see cref="Solution"/>.</param>
+    public Task<Solution> RewriteAsync(string name, string code, Solution? solution = null)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        return In(solution).RewriteAsync(name, code);
+    }
+
+    /// <summary>A solution with a new file.</summary>
+    /// <param name="file">The path, relative to <see cref="Root"/>.</param>
+    /// <param name="text">The content.</param>
+    /// <param name="solution">The solution to change, or null for <see cref="Solution"/>.</param>
+    public Solution AddFile(string file, string text, Solution? solution = null) => In(solution).AddFile(file, text);
+
+    private NamedCode In(Solution? solution) => new(solution ?? Solution, Root, Cancellation);
+
+    /// <summary>What the calls of this run have to tell the reader. Taking it empties it.</summary>
     internal IEnumerable<string> TakeNotes()
     {
         List<string> notes = [.. _notes.Distinct()];

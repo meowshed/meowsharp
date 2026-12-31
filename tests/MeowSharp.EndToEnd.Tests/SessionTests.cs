@@ -9,11 +9,23 @@ public sealed class SessionTests
     public async Task An_input_uses_what_earlier_ones_declared_until_a_reset()
     {
         await using var sandbox = new Sandbox();
-        await PrintsAsync(sandbox, "var n = 20; int Twice(int x) => 2 * x; record Box(int Value);", "null\n");
+        await PrintsAsync(sandbox, "var n = 20; int Twice(int x) => 2 * x; record Box(int Value);", "(done, no value)\n");
 
         await PrintsAsync(sandbox, "new Box(Twice(n) + 2)", "Box { Value = 42 }\n");
 
         await FailsAsync(sandbox, "n", "CS0103", "--reset");
+    }
+
+    [Fact]
+    public async Task Only_an_expression_at_the_end_has_a_value()
+    {
+        await using var sandbox = new Sandbox();
+
+        await PrintsAsync(sandbox, "string s = null; s", "null\n");
+        await PrintsAsync(sandbox, "Console.WriteLine(\"a\"); (string)null", "a\nnull\n");
+        await PrintsAsync(sandbox, "s?.Trim();", "(done, no value)\n");
+        await PrintsAsync(sandbox, "await Task.Delay(1)", "(done, no value)\n");
+        await PrintsAsync(sandbox, "Console.WriteLine(\"a\")", "a\n");
     }
 
     [Fact]
@@ -42,7 +54,7 @@ public sealed class SessionTests
     public async Task An_exception_names_its_line_and_keeps_the_session()
     {
         await using var sandbox = new Sandbox();
-        await PrintsAsync(sandbox, "int[] none = [];", "null\n");
+        await PrintsAsync(sandbox, "int[] none = [];", "(done, no value)\n");
 
         await FailsAsync(sandbox, "var i = 3;\n\nnone[i]", "IndexOutOfRangeException at line 3");
 
@@ -60,14 +72,16 @@ public sealed class SessionTests
         sandbox.Write("App/First.cs", "class Renamed;");
 
         Assert.Contains("OLD CODE", (await sandbox.RunCodeAsync("before.Id")).Error, StringComparison.Ordinal);
-        Assert.Empty((await sandbox.RunCodeAsync("Solution.Id")).Error);
+        Assert.Empty((await sandbox.RunCodeAsync("var limit = 3; Solution.Id")).Error);
+        sandbox.Write("App/First.cs", "class Again;");
+        Assert.Empty((await sandbox.RunCodeAsync("limit")).Error);
     }
 
     [Fact]
     public async Task Sessions_do_not_share_names_or_output()
     {
         await using var sandbox = new Sandbox();
-        await PrintsAsync(sandbox, "var mine = 1;", "null\n");
+        await PrintsAsync(sandbox, "var mine = 1;", "(done, no value)\n");
         await FailsAsync(sandbox, "mine", "CS0103", "--session", "other");
 
         var both = await Task.WhenAll(

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Scripts find, show, and change code by its name with `FindAsync`,
+  `SourceAsync`, `ReplaceAsync`, `RewriteAsync`, and `AddFile`.
 - `DiffAsync` shows what a changed solution does to the code and the
   diagnostics, and `ApplyAsync` writes it safely.
 - `DiagnosticsAsync` gives scripts the errors and warnings of a build.
