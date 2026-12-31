@@ -37,6 +37,8 @@ internal sealed partial class Sandbox : IAsyncDisposable
 
     public string Root { get; }
 
+    public string Read(string file) => File.ReadAllText(Path.Combine(Root, file));
+
     public void Write(string file, string text)
     {
         var path = Path.Combine(Root, file);

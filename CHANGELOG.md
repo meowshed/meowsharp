@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `DiffAsync` shows what a changed solution does to the code and the
+  diagnostics, and `ApplyAsync` writes it safely.
 - `DiagnosticsAsync` gives scripts the errors and warnings of a build.
 - An MCP server with one tool, `csharp`, and the command
   `meowsharp run`. Both run C# in a session that remembers earlier

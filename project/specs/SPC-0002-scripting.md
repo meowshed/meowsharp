@@ -17,8 +17,8 @@ the command `meowsharp run` use it.
 ## Scope
 
 How the daemon compiles, runs, and stops C# and what an answer holds.
-Previewing and safely writing changes isn't covered yet: a script that
-writes files does so directly.
+[SPC-0003](SPC-0003-edits.md) describes diffs and edits. A script can
+also write files by other means, without their protection.
 
 ## Boundary
 
@@ -39,8 +39,8 @@ load into one collectible context, so closing the session frees them.
 Inputs of one session run one at a time, and sessions run in parallel.
 An input that fails adds no names, but its effects stay.
 
-`Solution` is the code on disk when the input begins. It doesn't change
-while the input runs, even when the input writes files.
+`Solution` is the code on disk when the input begins. While the input
+runs, only `ApplyAsync` renews it.
 
 ### Stopping
 
