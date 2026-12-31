@@ -48,6 +48,9 @@ commits with `git commit -S -s`.
 
 - Keep a skill under `skills/<name>/SKILL.md` short, and put longer
   examples in `skills/<name>/references/`.
+- Follow every `csharp` example with a `text` block that holds what it
+  prints. `tests/MeowSharp.Skills.Tests` runs the examples of a file in
+  order against its `Shop` project and compares.
 - Teach what an agent can't know: MeowSharp's own behavior and the
   Roslyn mistakes seen in practice. Don't retell the Roslyn
   documentation.

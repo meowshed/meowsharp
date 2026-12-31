@@ -1,0 +1,103 @@
+# Analysis
+
+Diagnostics cover the rules that the project already has. For any other
+question, write the rule as a script.
+
+The examples run in this order against a small shop.
+
+## Errors and warnings of the build
+
+They come with the settings and the analyzers of each project.
+
+```csharp
+await DiagnosticsAsync()
+```
+
+```text
+OrderService.cs:31: Warning CS0168: The variable 'unused' is declared but never used
+```
+
+## A pattern in the syntax
+
+Syntax is enough when the shape of the code is the question. This finds
+exceptions that vanish.
+
+```csharp
+var roots = await Task.WhenAll(Solution.Projects.SelectMany(p => p.Documents).Select(d => d.GetSyntaxRootAsync()));
+roots.SelectMany(r => r.DescendantNodes().OfType<CatchClauseSyntax>())
+    .Where(c => c.Block.Statements.Count == 0)
+```
+
+```text
+OrderService.cs:17: catch (InvalidOperationException)
+        {
+        }
+```
+
+## A pattern in the meaning
+
+Ask the semantic model when a name alone could mean something else. This
+finds each use of the local time, however it is written.
+
+```csharp
+foreach (var document in Solution.Projects.SelectMany(p => p.Documents))
+{
+    var model = await document.GetSemanticModelAsync();
+    var root = await document.GetSyntaxRootAsync();
+    foreach (var name in root.DescendantNodes().OfType<IdentifierNameSyntax>().Where(n => n.Identifier.Text == "Now"))
+    {
+        if (model.GetSymbolInfo(name).Symbol is IPropertySymbol { ContainingType: { Name: "DateTime" } })
+        {
+            Console.WriteLine($"{document.Name}: {model.GetEnclosingSymbol(name.SpanStart)}");
+        }
+    }
+}
+```
+
+```text
+OrderService.cs: Shop.OrderService.Submit(Shop.Order)
+```
+
+## Code that nothing uses
+
+Nothing here proves that code is unused: reflection, serializers, and
+other solutions leave no reference. Leave public members out.
+
+```csharp
+var unused = new List<ISymbol>();
+foreach (var project in Solution.Projects)
+{
+    var members = await SymbolFinder.FindSourceDeclarationsAsync(project, _ => true, SymbolFilter.Member);
+    foreach (var member in members.Where(m => m.DeclaredAccessibility is Accessibility.Private or Accessibility.Internal
+        && m.CanBeReferencedByName && !m.IsImplicitlyDeclared && !m.IsOverride))
+    {
+        var references = await SymbolFinder.FindReferencesAsync(member, Solution);
+        if (!references.SelectMany(r => r.Locations).Any())
+        {
+            unused.Add(member);
+        }
+    }
+}
+unused
+```
+
+```text
+OrderService.Round(decimal) at OrderService.cs:24
+```
+
+## What a piece of code reads and writes
+
+This tells which parameters and results a method needs when you extract
+these statements.
+
+```csharp
+var total = (IMethodSymbol)await FindAsync("Checkout.Total");
+var body = ((MethodDeclarationSyntax)await total.DeclaringSyntaxReferences[0].GetSyntaxAsync()).Body;
+var semantics = await Solution.GetDocument(body.SyntaxTree).GetSemanticModelAsync();
+var flow = semantics.AnalyzeDataFlow(body.Statements.OfType<ForEachStatementSyntax>().Single());
+$"in: {string.Join(", ", flow.DataFlowsIn.Select(s => s.Name))}; out: {string.Join(", ", flow.DataFlowsOut.Select(s => s.Name))}"
+```
+
+```text
+in: orders, discount, sum; out: sum
+```

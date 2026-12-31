@@ -1,0 +1,134 @@
+---
+name: meowsharp
+description:
+  Search, analyze, and refactor C# with the MeowSharp MCP tool `csharp`,
+  which runs C# scripts against a .NET solution loaded in Roslyn. Use it
+  for any refactoring of C#, single or bulk, such as renaming, moving
+  code, changing a signature with its call sites, or migrating an API
+  across a solution, and for custom refactorings and codemods that no
+  IDE offers. Use it for custom static analysis, such as finding
+  callers, implementations, unused code, or any pattern in syntax or
+  meaning, and to check for build errors and warnings without a build.
+---
+
+# MeowSharp
+
+The tool `csharp` runs your C# next to a solution that stays loaded in
+Roslyn. You write the query or the refactoring yourself, with Roslyn's
+whole public API.
+
+There is no fixed list of analyses and refactorings. When the one you
+need doesn't exist, write it: a rule that only this project has, or a
+change that follows its conventions. A script of twenty lines that
+changes two hundred places is safer than two hundred edits, because
+Roslyn knows what each name means and the diff shows every new error.
+
+## When to use it
+
+- **Use it** when the answer depends on meaning: who calls this, what
+  implements it, which code reads a property, whether a change compiles.
+- **Use it for refactorings**, from one rename to a bulk change of the
+  whole solution, also for those that you have to invent.
+- **Use it for custom analysis**: a rule of the project, a measure, or
+  the list of places that a migration has to touch.
+- **Use it to check** any change.
+- **Use text search** for words in comments, texts, and files that
+  aren't C#.
+- **Use your ordinary edit tool** for a small edit that you can see in
+  full. Then check it with `DiagnosticsAsync`.
+
+## Work in this order
+
+1. Find the code by its name.
+2. Make a changed solution. Nothing is written yet.
+3. Look at `DiffAsync`. Go on until it shows no new errors.
+4. Write it with `ApplyAsync`.
+5. Run the tests of the project. Diagnostics don't find wrong logic.
+
+```csharp
+await SourceAsync("OrderService.Submit")
+```
+
+```text
+// OrderService.cs:5
+    public void Submit(Order order)
+    {
+        order.PaidAt = DateTime.Now;
+        store.Save(order);
+    }
+```
+
+```csharp
+var changed = await ReplaceAsync("OrderService.Submit", "DateTime.Now", "DateTime.UtcNow");
+await DiffAsync(changed)
+```
+
+```text
+1 file(s) differ. Diagnostics: 0 new, 0 gone.
+--- OrderService.cs
++++ OrderService.cs
+@@ -4,7 +4,7 @@
+ {
+     public void Submit(Order order)
+     {
+-        order.PaidAt = DateTime.Now;
++        order.PaidAt = DateTime.UtcNow;
+         store.Save(order);
+     }
+
+```
+
+```csharp
+await ApplyAsync(changed)
+```
+
+```text
+1 file(s) differ, written. Diagnostics: 0 new, 0 gone.
+--- OrderService.cs
++++ OrderService.cs
+@@ -4,7 +4,7 @@
+ {
+     public void Submit(Order order)
+     {
+-        order.PaidAt = DateTime.Now;
++        order.PaidAt = DateTime.UtcNow;
+         store.Save(order);
+     }
+
+```
+
+## What to know
+
+- **Session.** Variables, functions, and types stay for the next call.
+  When an input fails, none of its variables stay, but files it wrote
+  do.
+- **Value.** Only an expression at the end without a semicolon is
+  printed. Print more with `Console.WriteLine`.
+- **`Solution` is a snapshot** of the disk at the start of the call. It
+  never changes in place: each edit returns a new one. Pass that on to
+  the next edit, or the first edit is lost.
+- **Old values.** A symbol or a document belongs to the snapshot it came
+  from. After a change, find it again. The note `OLD CODE` names the
+  variables to doubt.
+- **Names.** `Order.Submit(string)` picks an overload, and `Order.Order`
+  is the constructor. When a name doesn't fit, the error lists those
+  that do.
+- **Members of Roslyn.** Don't guess twice. A compile error lists what
+  exists, and `typeof(Renamer).GetMethods()` lists the rest.
+- **Notes** at the end of an answer count. After `INCOMPLETE`, a search
+  that finds nothing proves nothing. Run `dotnet restore` first.
+- **Long answers are cut.** Count first, then select.
+- **Order.** Roslyn returns references and documents in any order. Sort
+  what you compare or show.
+- **Refused writes.** When `ApplyAsync` says that a file changed,
+  somebody else edited it. Make the change again from `Solution`.
+- **Project files** aren't changed by `ApplyAsync`. Edit them as text.
+
+## More examples
+
+- [Search](references/search.md): callers, implementations, references,
+  outlines.
+- [Analysis](references/analysis.md): diagnostics, your own rules in
+  syntax and meaning, unused code, data flow.
+- [Refactoring](references/refactoring.md): rename, signatures, your own
+  bulk changes, moving types, checking edits.

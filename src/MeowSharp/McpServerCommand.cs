@@ -38,9 +38,12 @@ internal sealed class CSharpTool : IAsyncDisposable
 
     [McpServerTool(Name = "csharp", Destructive = true, ReadOnly = false, OpenWorld = false)]
     [Description("""
-        Runs C# against a .NET solution that is loaded in Roslyn. Use it for questions about meaning that text search
-        can't answer (who calls this method, what implements it, what a change affects, any static analysis) and for
-        changes in many places. For a plain text search or a small edit, use your ordinary tools.
+        Runs C# against a .NET solution that is loaded in Roslyn. Use it for
+        - refactorings, single or bulk: rename, move, change a signature with its calls, migrate an API everywhere;
+        - custom refactorings: write the one you need when no tool has it;
+        - custom static analysis: who calls this, what implements it, what a change affects, any rule of the project;
+        - the errors and warnings of a build, without a build.
+        For a plain text search or a small edit, use your ordinary tools.
 
         It is a REPL: variables, functions, and types stay for the next call. End with an expression without a
         semicolon to see its value, or print with Console.WriteLine. A sequence prints one item per line. Symbols,

@@ -59,6 +59,11 @@ line went, on a line with the same text, or in the same changed stretch.
 
 ### Writing
 
+Syntax that a script builds has no spaces and can have long names.
+Before any diff or write, the parts that Roslyn's factories and editors
+mark are simplified and formatted, and the code around them stays as it
+is.
+
 `ApplyAsync` writes only documents. It refuses a change of references or
 options, because these belong in the project file. A new file needs no
 entry in an SDK-style project. In a project that lists its files, it has

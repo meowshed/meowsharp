@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A skill teaches agents to search, analyze, and refactor C# with
+  MeowSharp.
 - Scripts find, show, and change code by its name with `FindAsync`,
   `SourceAsync`, `ReplaceAsync`, `RewriteAsync`, and `AddFile`.
 - `DiffAsync` shows what a changed solution does to the code and the
