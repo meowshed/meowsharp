@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Diagnostics;
+using MeowSharp;
 using MeowSharp.Protocol;
 
 const string Usage = """
@@ -9,6 +9,12 @@ const string Usage = """
 
       status [path]   Load the solution at the path, or bring it up to date, and show what is loaded.
                       The path is a solution, a project, or a directory. The default is the current one.
+      run [options]   Run C# from standard input against the solution and print its result.
+                        --path <path>      as for status
+                        --session <name>   remember what the code declares for the next run with this name
+                        --reset            forget what the session remembers first
+                        --timeout <sec>    stop the code after this time, 50 seconds by default
+      mcp             Serve the Model Context Protocol on standard input and output.
       stop            End the daemon.
 
     Every command except stop starts the daemon when it isn't running. The daemon ends by itself after
@@ -31,6 +37,14 @@ switch (args)
         CancelOnInterrupt();
         return await StatusAsync(Path.GetFullPath(args.ElementAtOrDefault(1) ?? ".")).ConfigureAwait(false);
 
+    case ["run", .. var options]:
+        CancelOnInterrupt();
+        return await RunAsync(options).ConfigureAwait(false);
+
+    case ["mcp"]:
+        await McpServerCommand.RunAsync().ConfigureAwait(false);
+        return Success;
+
     case ["stop"]:
         CancelOnInterrupt();
         return await StopAsync().ConfigureAwait(false);
@@ -50,32 +64,77 @@ void CancelOnInterrupt() => Console.CancelKeyPress += (_, e) =>
     cancellation.Cancel();
 };
 
-async Task<int> StatusAsync(string path)
+Task<int> StatusAsync(string path) => AskAsync(new StatusRequest(path), response =>
+{
+    Print((StatusResponse)response);
+    return Success;
+});
+
+async Task<int> RunAsync(string[] options)
+{
+    var request = new RunRequest(Path.GetFullPath("."), "", null, false, RunRequest.DefaultTimeoutSeconds);
+    for (var i = 0; i < options.Length; i++)
+    {
+        var value = options.ElementAtOrDefault(i + 1);
+        switch (options[i])
+        {
+            case "--reset":
+                request = request with { Reset = true };
+                continue;
+            case "--path" when value is not null:
+                request = request with { Path = Path.GetFullPath(value) };
+                break;
+            case "--session" when value is not null:
+                request = request with { Session = value };
+                break;
+            case "--timeout" when int.TryParse(value, out var seconds) && seconds > 0:
+                request = request with { TimeoutSeconds = seconds };
+                break;
+            default:
+                await Console.Error.WriteLineAsync($"Unexpected {options[i]}.\n\n{Usage}").ConfigureAwait(false);
+                return UsageError;
+        }
+
+        i++;
+    }
+
+    request = request with { Code = await Console.In.ReadToEndAsync(cancellation.Token).ConfigureAwait(false) };
+    return await AskAsync(request, response =>
+    {
+        var run = (RunResponse)response;
+        (run.Outcome == RunOutcome.Completed ? Console.Out : Console.Error).Write(run.Text);
+        foreach (var note in run.Notes)
+        {
+            Console.Error.WriteLine(note);
+        }
+
+        return run.Outcome == RunOutcome.Completed ? Success : Failure;
+    }).ConfigureAwait(false);
+}
+
+async Task<int> AskAsync(Request request, Func<Response, int> show)
 {
     try
     {
-        await using var daemon = await DaemonConnection.OpenAsync(DaemonCommand(), cancellation.Token).ConfigureAwait(false);
-        switch (await daemon.SendAsync(new StatusRequest(path), cancellation.Token).ConfigureAwait(false))
+        await using var daemon = await DaemonLauncher.ConnectAsync(cancellation.Token).ConfigureAwait(false);
+        var response = await daemon.SendAsync(request, cancellation.Token).ConfigureAwait(false);
+        if (response is not ErrorResponse error)
         {
-            case StatusResponse status:
-                Print(status);
-                return Success;
-            case ErrorResponse error:
-                await Console.Error.WriteLineAsync(error.Message).ConfigureAwait(false);
-                return Failure;
-            case var other:
-                throw new InvalidOperationException($"Unexpected answer {other.GetType().Name}.");
+            return show(response);
         }
+
+        await Console.Error.WriteLineAsync(error.Message).ConfigureAwait(false);
     }
     catch (Exception e) when (e is IOException or TimeoutException)
     {
         await Console.Error.WriteLineAsync(e.Message).ConfigureAwait(false);
-        return Failure;
     }
     catch (OperationCanceledException)
     {
-        return Failure;
+        // The user interrupted it. Closing the connection cancels the work in the daemon.
     }
+
+    return Failure;
 }
 
 async Task<int> StopAsync()
@@ -105,20 +164,4 @@ static void Print(StatusResponse status)
     {
         Console.WriteLine($"INCOMPLETE: {problem}");
     }
-}
-
-static ProcessStartInfo DaemonCommand()
-{
-    var program = Environment.ProcessPath ?? throw new InvalidOperationException("The path of this program is unknown.");
-    var start = new ProcessStartInfo(program) { WorkingDirectory = DaemonChannel.StateDirectory };
-    Directory.CreateDirectory(DaemonChannel.StateDirectory);
-
-    // Run as `dotnet meowsharp.dll`, the program is dotnet itself.
-    if (Path.GetFileNameWithoutExtension(program).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-    {
-        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"));
-    }
-
-    start.ArgumentList.Add("daemon");
-    return start;
 }

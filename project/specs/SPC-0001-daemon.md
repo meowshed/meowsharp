@@ -16,7 +16,8 @@ Implemented in `MeowSharp.Daemon` and `MeowSharp.Protocol`. The commands
 ## Scope
 
 How the daemon starts and ends, how clients talk to it, and how it loads
-solutions and keeps them current. Running scripts isn't covered yet.
+solutions and keeps them current. [SPC-0002](SPC-0002-scripting.md)
+describes running scripts.
 
 ## Boundary
 

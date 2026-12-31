@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using MeowSharp.Protocol;
+
+namespace MeowSharp.Daemon.Scripting;
+
+/// <summary>The sessions of all clients. One that isn't used for a while is closed. Any thread may use it.</summary>
+internal sealed class SessionStore : IDisposable
+{
+    private static readonly TimeSpan MaxIdle = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
+
+    private readonly Lock _gate = new();
+    private readonly Dictionary<(string Solution, string Name), Session> _sessions = [];
+    private readonly SolutionStore _solutions;
+    private readonly Journal? _journal;
+    private readonly Timer _sweep;
+
+    public SessionStore(SolutionStore solutions, Journal? journal)
+    {
+        _solutions = solutions;
+        _journal = journal;
+        _sweep = new Timer(_ => CloseIdle(), null, SweepInterval, SweepInterval);
+        ConsoleCapture.Install();
+    }
+
+    public async Task<RunResponse> RunAsync(RunRequest request, CancellationToken cancellationToken)
+    {
+        var watch = Stopwatch.StartNew();
+        var loaded = _solutions.Get(request.Path);
+        var snapshot = await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false);
+        var refreshed = watch.Elapsed;
+
+        var root = Path.GetDirectoryName(loaded.Path)!;
+        var session = request.Session is { } name ? Get((loaded.Path, name), root, request.Reset) : new Session(root);
+        try
+        {
+            var response = await session
+                .RunAsync(request.Code, snapshot, TimeSpan.FromSeconds(request.TimeoutSeconds), cancellationToken)
+                .ConfigureAwait(false);
+            _journal?.Write(request, response, refreshed, watch.Elapsed - refreshed);
+            return response;
+        }
+        finally
+        {
+            if (request.Session is null)
+            {
+                session.Dispose();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _sweep.Dispose();
+        lock (_gate)
+        {
+            foreach (var session in _sessions.Values)
+            {
+                session.Dispose();
+            }
+
+            _sessions.Clear();
+        }
+    }
+
+    private Session Get((string Solution, string Name) key, string root, bool reset)
+    {
+        lock (_gate)
+        {
+            if (_sessions.TryGetValue(key, out var session))
+            {
+                if (!session.IsStuck && !reset)
+                {
+                    session.Touch();
+                    return session;
+                }
+
+                _sessions.Remove(key);
+                session.Dispose();
+            }
+
+            return _sessions[key] = new Session(root);
+        }
+    }
+
+    private void CloseIdle()
+    {
+        lock (_gate)
+        {
+            foreach (var (key, session) in _sessions.Where(s => !s.Value.IsBusy && DateTime.UtcNow - s.Value.LastUsed > MaxIdle).ToList())
+            {
+                _sessions.Remove(key);
+                session.Dispose();
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using ModelContextProtocol.Client;
 
 namespace MeowSharp.EndToEnd.Tests;
 
@@ -43,7 +44,31 @@ internal sealed partial class Sandbox : IAsyncDisposable
         File.WriteAllText(path, text);
     }
 
+    /// <summary>An MCP client whose server runs in the project's directory.</summary>
+    public Task<McpClient> McpAsync() => McpClient.CreateAsync(
+        new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Command = "dotnet",
+            Arguments = [Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"), "mcp"],
+            WorkingDirectory = Path.Combine(Root, "App"),
+            EnvironmentVariables = new Dictionary<string, string?>
+            {
+                ["MEOWSHARP_CHANNEL"] = _channel,
+                ["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}",
+            },
+        }),
+        cancellationToken: TestContext.Current.CancellationToken);
+
     public Task<Outcome> StatusAsync() => MeowSharpAsync("status", Path.Combine(Root, "App"));
+
+    /// <summary>Runs C# against the project, in the session "test" unless the options name another.</summary>
+    public Task<Outcome> RunCodeAsync(string code, params string[] options) => RunAsync(
+        "dotnet",
+        [
+            Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"), "run", "--path", Path.Combine(Root, "App"),
+            "--session", "test", .. options,
+        ],
+        code);
 
     public Task<Outcome> MeowSharpAsync(params string[] arguments) =>
         RunAsync("dotnet", [Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"), .. arguments]);
@@ -85,9 +110,10 @@ internal sealed partial class Sandbox : IAsyncDisposable
     [GeneratedRegex(@"^daemon (\d+),", RegexOptions.Multiline)]
     private static partial Regex DaemonLine();
 
-    private async Task<Outcome> RunAsync(string program, string[] arguments)
+    private async Task<Outcome> RunAsync(string program, string[] arguments, string input = "")
     {
         using var process = Start(program, arguments);
+        await process.StandardInput.WriteAsync(input);
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);

@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using System.ComponentModel;
+using MeowSharp.Protocol;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace MeowSharp;
+
+/// <summary>The MCP server: one tool that hands C# to the daemon.</summary>
+internal static class McpServerCommand
+{
+    public static async Task RunAsync()
+    {
+        // One object for all calls: it holds the session and the connection.
+        await using var tool = new CSharpTool();
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+
+        // Standard output belongs to the protocol.
+        builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools(tool);
+        await builder.Build().RunAsync().ConfigureAwait(false);
+    }
+}
+
+/// <summary>The tool. It keeps one connection open, so the daemon stays as long as the MCP client does.</summary>
+[McpServerToolType]
+internal sealed class CSharpTool : IAsyncDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1);
+    private readonly string _session = $"mcp-{Guid.NewGuid():N}";
+    private DaemonConnection? _daemon;
+
+    [McpServerTool(Name = "csharp", Destructive = true, ReadOnly = false, OpenWorld = false)]
+    [Description("""
+        Runs C# against a .NET solution that is loaded in Roslyn. Use it for questions about meaning that text search
+        can't answer (who calls this method, what implements it, what a change affects, any static analysis) and for
+        changes in many places. For a plain text search or a small edit, use your ordinary tools.
+
+        It is a REPL: variables, functions, and types stay for the next call. End with an expression without a
+        semicolon to see its value, or print with Console.WriteLine. A sequence prints one item per line. Symbols,
+        syntax, locations, and diagnostics print with their file and line, and tuples print their items.
+
+        Available: Solution (the code as it is on disk now), Root (its directory), Cancellation (pass it on), and all
+        of Roslyn's public API with the usual namespaces imported.
+
+        Who calls a method:
+          var type = (await SymbolFinder.FindSourceDeclarationsAsync(Solution, "OrderService", false)).First() as INamedTypeSymbol;
+          var method = type.GetMembers("Submit").First();
+          (await SymbolFinder.FindCallersAsync(method, Solution)).Select(c => (c.CallingSymbol, c.Locations.Count()))
+
+        Every method longer than 60 lines:
+          var trees = await Task.WhenAll(Solution.Projects.SelectMany(p => p.Documents).Select(d => d.GetSyntaxRootAsync()));
+          trees.SelectMany(t => t.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            .Where(m => m.GetText().Lines.Count > 60).Select(m => (m.Identifier, m.GetLocation()))
+
+        Notes at the end of an answer say when it is incomplete, was cut, or uses values from older code.
+        """)]
+    public async Task<CallToolResult> RunAsync(
+        [Description("The C# statements to run.")] string code,
+        [Description("A solution, a project, or a directory. The default is the directory the server started in.")] string? path = null,
+        [Description("Forget everything from earlier calls first.")] bool reset = false,
+        [Description("Stop the code after this many seconds.")] int timeoutSeconds = RunRequest.DefaultTimeoutSeconds,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new RunRequest(Path.GetFullPath(path ?? "."), code, _session, reset, timeoutSeconds);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await SendAsync(request, cancellationToken).ConfigureAwait(false) switch
+            {
+                RunResponse run => Result(string.Join('\n', [run.Text.TrimEnd(), .. run.Notes]), run.Outcome != RunOutcome.Completed),
+                ErrorResponse error => Result(error.Message, isError: true),
+                var other => throw new InvalidOperationException($"Unexpected answer {other.GetType().Name}."),
+            };
+        }
+        catch (Exception e) when (e is IOException or TimeoutException)
+        {
+            return Result(e.Message, isError: true);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await CloseAsync().ConfigureAwait(false);
+        _gate.Dispose();
+    }
+
+    private async Task<Response> SendAsync(Request request, CancellationToken cancellationToken)
+    {
+        _daemon ??= await DaemonLauncher.ConnectAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await _daemon.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // After a failure or a cancelled call, the connection may still carry the old answer.
+            await CloseAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (_daemon is { } daemon)
+        {
+            _daemon = null;
+            await daemon.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static CallToolResult Result(string text, bool isError) =>
+        new() { Content = [new TextContentBlock { Text = text }], IsError = isError };
+}

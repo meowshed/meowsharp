@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+namespace MeowSharp.EndToEnd.Tests;
+
+public sealed class SessionTests
+{
+    [Fact]
+    public async Task An_input_uses_what_earlier_ones_declared_until_a_reset()
+    {
+        await using var sandbox = new Sandbox();
+        await PrintsAsync(sandbox, "var n = 20; int Twice(int x) => 2 * x; record Box(int Value);", "null\n");
+
+        await PrintsAsync(sandbox, "new Box(Twice(n) + 2)", "Box { Value = 42 }\n");
+
+        await FailsAsync(sandbox, "n", "CS0103", "--reset");
+    }
+
+    [Fact]
+    public async Task Results_name_the_place()
+    {
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+
+        await PrintsAsync(
+            sandbox,
+            "await SymbolFinder.FindSourceDeclarationsAsync(Solution, \"First\", false)",
+            "First at First.cs:1\n");
+    }
+
+    [Fact]
+    public async Task A_compile_error_shows_what_would_fit()
+    {
+        await using var sandbox = new Sandbox();
+
+        await FailsAsync(sandbox, "var a = 1;\nSolution.Project", "line 2: CS1061");
+        await FailsAsync(sandbox, "Solution.Project", "has: IEnumerable<Project> Solution.Projects");
+        await FailsAsync(sandbox, "await SymbolFinder.FindCallersAsync(Solution)", "FindCallersAsync(ISymbol symbol, Solution solution");
+    }
+
+    [Fact]
+    public async Task An_exception_names_its_line_and_keeps_the_session()
+    {
+        await using var sandbox = new Sandbox();
+        await PrintsAsync(sandbox, "int[] none = [];", "null\n");
+
+        await FailsAsync(sandbox, "var i = 3;\n\nnone[i]", "IndexOutOfRangeException at line 3");
+
+        await PrintsAsync(sandbox, "none.Length", "0\n");
+    }
+
+    [Fact]
+    public async Task Cut_output_and_values_from_old_code_are_announced()
+    {
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        var cut = await sandbox.RunCodeAsync("var before = Solution; new string('x', 40000)");
+        Assert.Contains("30000 of 40001 characters", cut.Error, StringComparison.Ordinal);
+
+        sandbox.Write("App/First.cs", "class Renamed;");
+
+        Assert.Contains("OLD CODE", (await sandbox.RunCodeAsync("before.Id")).Error, StringComparison.Ordinal);
+        Assert.Empty((await sandbox.RunCodeAsync("Solution.Id")).Error);
+    }
+
+    [Fact]
+    public async Task Sessions_do_not_share_names_or_output()
+    {
+        await using var sandbox = new Sandbox();
+        await PrintsAsync(sandbox, "var mine = 1;", "null\n");
+        await FailsAsync(sandbox, "mine", "CS0103", "--session", "other");
+
+        var both = await Task.WhenAll(
+            sandbox.RunCodeAsync("for (var i = 0; i < 20; i++) { Console.WriteLine('a'); await Task.Delay(5); }", "--session", "a"),
+            sandbox.RunCodeAsync("for (var i = 0; i < 20; i++) { Console.WriteLine('b'); await Task.Delay(5); }", "--session", "b"));
+
+        Assert.DoesNotContain("b", both[0].Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("a", both[1].Output, StringComparison.Ordinal);
+    }
+
+    private static async Task PrintsAsync(Sandbox sandbox, string code, string expected)
+    {
+        var outcome = await sandbox.RunCodeAsync(code);
+        Assert.True(outcome.ExitCode == 0, outcome.ToString());
+        Assert.Equal(expected, outcome.Output.ReplaceLineEndings("\n"));
+    }
+
+    private static async Task FailsAsync(Sandbox sandbox, string code, string expected, params string[] options)
+    {
+        var outcome = await sandbox.RunCodeAsync(code, options);
+        Assert.Equal(1, outcome.ExitCode);
+        Assert.Contains(expected, outcome.Error, StringComparison.Ordinal);
+    }
+}

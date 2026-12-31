@@ -13,9 +13,13 @@ internal sealed class SolutionStore(DaemonLog log) : IDisposable
 {
     private readonly ConcurrentDictionary<string, LoadedSolution> _solutions = new(StringComparer.Ordinal);
 
+    /// <summary>The solution a path means. It is loaded at its first refresh.</summary>
+    public LoadedSolution Get(string path) =>
+        _solutions.GetOrAdd(SolutionLocator.Find(path), file => new LoadedSolution(file, log));
+
     public async Task<StatusResponse> StatusAsync(string path, CancellationToken cancellationToken)
     {
-        var loaded = _solutions.GetOrAdd(SolutionLocator.Find(path), file => new LoadedSolution(file, log));
+        var loaded = Get(path);
         var snapshot = await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false);
         var projects = await Task.WhenAll(snapshot.Solution.Projects.Select(p => DescribeAsync(p, cancellationToken)))
             .ConfigureAwait(false);

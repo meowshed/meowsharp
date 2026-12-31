@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.InteropServices;
+using MeowSharp.Daemon.Scripting;
 using MeowSharp.Protocol;
 
 namespace MeowSharp.Daemon;
@@ -37,7 +38,8 @@ public static class DaemonProcess
 
         log.Write($"Started process {Environment.ProcessId} on {DaemonChannel.PipeName}.");
         using var solutions = new SolutionStore(log);
-        await new DaemonServer(solutions, log, IdleTimeout()).RunAsync(stop).ConfigureAwait(false);
+        using var sessions = new SessionStore(solutions, Journal.FromEnvironment());
+        await new DaemonServer(solutions, sessions, log, IdleTimeout()).RunAsync(stop).ConfigureAwait(false);
         log.Write("Ended.");
         return 0;
     }

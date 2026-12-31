@@ -53,7 +53,10 @@ it can, use the tool for C# changes in this repository:
 
 - Run the daemon from an installed build of a commit that passed
   `mise run verify`, not from the working tree, so that a broken change
-  can't take away the tool that would fix it.
+  can't take away the tool that would fix it. `mise run dogfood`
+  installs that build, and `.mcp.json` runs it.
+- Each run is recorded in `artifacts/dogfood-journal.jsonl`. Use it to
+  see which scripts fail.
 - When the tool fails, misleads, or takes more calls than it should,
   open an issue with the script and the answer. Then finish the change
   with ordinary file edits.

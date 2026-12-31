@@ -3,12 +3,13 @@
 
 using System.IO.Pipes;
 using System.Text.Json;
+using MeowSharp.Daemon.Scripting;
 using MeowSharp.Protocol;
 
 namespace MeowSharp.Daemon;
 
 /// <summary>Accepts connections and answers their requests.</summary>
-internal sealed class DaemonServer(SolutionStore solutions, DaemonLog log, TimeSpan idleTimeout)
+internal sealed class DaemonServer(SolutionStore solutions, SessionStore sessions, DaemonLog log, TimeSpan idleTimeout)
 {
     public async Task RunAsync(CancellationTokenSource stop)
     {
@@ -97,6 +98,7 @@ internal sealed class DaemonServer(SolutionStore solutions, DaemonLog log, TimeS
             return request switch
             {
                 StatusRequest status => await solutions.StatusAsync(status.Path, cancellationToken).ConfigureAwait(false),
+                RunRequest run => await sessions.RunAsync(run, cancellationToken).ConfigureAwait(false),
                 StopRequest => new StoppingResponse(),
                 _ => throw new InvalidOperationException($"Unknown request {request.GetType().Name}."),
             };

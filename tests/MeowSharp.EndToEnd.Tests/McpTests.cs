@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 MeowSharp Development Team
+// SPDX-License-Identifier: Apache-2.0
+
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace MeowSharp.EndToEnd.Tests;
+
+public sealed class McpTests
+{
+    [Fact]
+    public async Task The_server_has_one_tool_that_remembers()
+    {
+        await using var sandbox = new Sandbox();
+        await using var client = await sandbox.McpAsync();
+        var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal("csharp", tool.Name);
+
+        await CallAsync(client, "var n = 41;");
+        var answer = await CallAsync(client, "n + 1");
+        var failure = await CallAsync(client, "missing");
+
+        Assert.StartsWith("42", Text(answer), StringComparison.Ordinal);
+        Assert.True(failure.IsError);
+        Assert.Contains("CS0103", Text(failure), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_client_survives_a_restart_of_the_daemon()
+    {
+        await using var sandbox = new Sandbox();
+        await using var client = await sandbox.McpAsync();
+        await CallAsync(client, "1");
+        await sandbox.MeowSharpAsync("stop");
+
+        await CallAsync(client, "2");
+
+        Assert.StartsWith("3", Text(await CallAsync(client, "3")), StringComparison.Ordinal);
+    }
+
+    private static async Task<CallToolResult> CallAsync(McpClient client, string code) =>
+        await client.CallToolAsync(
+            "csharp",
+            new Dictionary<string, object?> { ["code"] = code },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+    private static string Text(CallToolResult result) => ((TextContentBlock)result.Content[0]).Text;
+}

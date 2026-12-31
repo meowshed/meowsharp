@@ -12,8 +12,9 @@ namespace MeowSharp.Daemon;
 /// <summary>A solution as it was on disk when a request began.</summary>
 /// <param name="Solution">The code.</param>
 /// <param name="Loads">How many times it has been loaded from scratch.</param>
+/// <param name="Version">A number that grows whenever the code has changed.</param>
 /// <param name="Problems">Why answers can be incomplete.</param>
-internal sealed record SolutionSnapshot(Solution Solution, int Loads, IReadOnlyList<string> Problems);
+internal sealed record SolutionSnapshot(Solution Solution, int Loads, int Version, IReadOnlyList<string> Problems);
 
 /// <summary>One solution, kept in memory and brought up to date with the disk on request.</summary>
 /// <remarks>
@@ -25,6 +26,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
     private readonly SemaphoreSlim _gate = new(1);
     private State? _state;
     private int _loads;
+    private int _version;
 
     public string Path { get; } = path;
 
@@ -38,11 +40,16 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 var previous = _state;
                 _state = await LoadAsync(cancellationToken).ConfigureAwait(false);
                 _loads++;
+                _version++;
                 previous?.Workspace.Dispose();
             }
 
-            await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false);
-            return new SolutionSnapshot(_state.Solution, _loads, _state.Problems);
+            if (await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false))
+            {
+                _version++;
+            }
+
+            return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems);
         }
         finally
         {
@@ -121,8 +128,11 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
             _inputs.Any(input => FileStamp.Of(input.Key) != input.Value)
             || !SourceFiles.CSharpUnder(_directories).SetEquals(_sources);
 
-        public async Task ReadChangedTextsAsync(CancellationToken cancellationToken)
+        /// <summary>Replaces the texts that differ from the disk.</summary>
+        /// <returns>Whether there were any.</returns>
+        public async Task<bool> ReadChangedTextsAsync(CancellationToken cancellationToken)
         {
+            var changed = false;
             foreach (var (file, old) in _texts.ToList())
             {
                 var stamp = FileStamp.Of(file);
@@ -150,7 +160,10 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 }
 
                 _texts[file] = stamp;
+                changed = true;
             }
+
+            return changed;
         }
 
         private static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>
