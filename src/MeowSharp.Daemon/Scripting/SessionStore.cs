@@ -33,8 +33,7 @@ internal sealed class SessionStore : IDisposable
         var snapshot = await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false);
         var refreshed = watch.Elapsed;
 
-        var root = Path.GetDirectoryName(loaded.Path)!;
-        var session = request.Session is { } name ? Get((loaded.Path, name), root, request.Reset) : new Session(root);
+        var session = request.Session is { } name ? Get(loaded, name, request.Reset) : Create(loaded);
         try
         {
             var response = await session
@@ -66,9 +65,13 @@ internal sealed class SessionStore : IDisposable
         }
     }
 
-    private Session Get((string Solution, string Name) key, string root, bool reset)
+    private static Session Create(LoadedSolution loaded) => new(
+        Path.GetDirectoryName(loaded.Path)!,
+        async cancellationToken => (await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false)).Solution);
+
+    private Session Get(LoadedSolution loaded, string name, bool reset)
     {
-        lock (_gate)
+        var key = (loaded.Path, name); lock (_gate)
         {
             if (_sessions.TryGetValue(key, out var session))
             {
@@ -82,7 +85,7 @@ internal sealed class SessionStore : IDisposable
                 session.Dispose();
             }
 
-            return _sessions[key] = new Session(root);
+            return _sessions[key] = Create(loaded);
         }
     }
 

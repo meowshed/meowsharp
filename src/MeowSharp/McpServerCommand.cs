@@ -64,6 +64,16 @@ internal sealed class CSharpTool : IAsyncDisposable
           trees.SelectMany(t => t.DescendantNodes().OfType<MethodDeclarationSyntax>())
             .Where(m => m.GetText().Lines.Count > 60).Select(m => (m.Identifier, m.GetLocation()))
 
+        Change code: make a changed solution from Solution, look at it, and write it. Both answers have the diff and the
+        errors and warnings that came and went. ApplyAsync writes all files or none, never over a file that changed in
+        the meantime, and Solution then has the new code. File.WriteAllText has none of that.
+          var changed = await Renamer.RenameSymbolAsync(Solution, method, new SymbolRenameOptions(), "Send");
+          await DiffAsync(changed)
+          await ApplyAsync(changed)
+
+        What edits made elsewhere did since an earlier call that ran `var before = Solution;`:
+          await DiffAsync(before, Solution)
+
         Notes at the end of an answer say when it is incomplete, was cut, or uses values from older code.
         """)]
     public async Task<CallToolResult> RunAsync(

@@ -39,7 +39,8 @@ internal sealed class ResultWriter(string root)
         }
     }
 
-    private string Describe(object? value) => value switch
+    /// <summary>One item as text.</summary>
+    public string Describe(object? value) => value switch
     {
         null => "null",
         string text => text,

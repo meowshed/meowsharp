@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using MeowSharp.Daemon.Changes;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.MSBuild;
@@ -99,7 +100,6 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
     /// <summary>What one load produced, and what the disk looked like then.</summary>
     private sealed class State : IDisposable
     {
-        private readonly LocalAnalyzers _analyzers = new();
         private readonly MSBuildWorkspace _workspace;
         private readonly Dictionary<string, FileStamp> _inputs;
         private readonly Dictionary<string, FileStamp> _texts;
@@ -110,7 +110,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         public State(string path, MSBuildWorkspace workspace, DateTime started, IEnumerable<string> failures)
         {
             _workspace = workspace;
-            Solution = _analyzers.Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
+            Solution = new LocalAnalyzers().Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
             _directories = [.. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct()];
             _sources = SourceFiles.CSharpUnder(_directories);
@@ -131,8 +131,11 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
             _inputs = Stamps([path, .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
                 started);
-            _texts = Stamps(Solution.Projects.SelectMany(TextDocuments).Select(d => d.FilePath).OfType<string>(), started);
-            var restore = Solution.Projects
+
+            // Roslyn reads a text when something asks for it, which can be after the next change. The snapshot would
+            // then show the future, so no text counts as read, and the first request reads them all.
+            _texts = Solution.Projects.SelectMany(p => p.TextDocuments()).Select(d => d.FilePath).OfType<string>().Distinct()
+                .ToDictionary(f => f, _ => new FileStamp(default, -1)); var restore = Solution.Projects
                 .SelectMany(p => PossibleAssetsFiles(p).Where(File.Exists).Take(1).SelectMany(f => RestoreMessage.Read(p.Name, f)))
                 .ToList();
             foreach (var message in restore)
@@ -184,31 +187,29 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 // A file has one document for each project and target framework that compiles it.
                 foreach (var id in Solution.GetDocumentIdsWithFilePath(file))
                 {
-                    Solution = Solution.GetDocument(id) is not null ? Solution.WithDocumentText(id, text)
-                        : Solution.GetAdditionalDocument(id) is not null ? Solution.WithAdditionalDocumentText(id, text)
-                        : Solution.WithAnalyzerConfigDocumentText(id, text);
+                    Solution = Solution.WithText(id, text);
+
                 }
 
                 _texts[file] = stamp;
                 changed = true;
             }
 
+            if (changed)
+            {
+                Solution = SnapshotMarker.Mark(Solution);
+            }
+
             return changed;
         }
 
-        public void Dispose()
-        {
-            _workspace.Dispose();
-            _analyzers.Dispose();
-        }
+        public void Dispose() => _workspace.Dispose();
 
         private static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>
             files.Distinct().ToDictionary(
                 f => f,
                 f => FileStamp.Of(f) is var stamp && stamp.Modified >= started ? new FileStamp(stamp.Modified, -1) : stamp);
 
-        private static IEnumerable<TextDocument> TextDocuments(Project project) =>
-            [.. project.Documents, .. project.AdditionalDocuments, .. project.AnalyzerConfigDocuments];
 
         private static IEnumerable<string> FindProblems(Project project)
         {

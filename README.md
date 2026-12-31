@@ -9,8 +9,8 @@ both send it C# that searches, analyzes, or changes the code. Agent
 skills teach agents how.
 
 MeowSharp is an early experiment: so far it runs C# against a loaded
-solution, but has no safe way to write changes yet. Read the
-[vision](project/vision.md) for where it is going, and
+solution, reports the diagnostics of a build, and writes changes safely.
+Read the [vision](project/vision.md) for where it is going, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.
 
 A script runs with your rights and isn't sandboxed. See the

@@ -11,9 +11,10 @@ namespace MeowSharp.Daemon;
 /// <summary>Loads the analyzers that the user builds, so that a new build of one takes effect.</summary>
 /// <remarks>
 /// Roslyn's own loader keeps the first version of a file for the life of the process. This one belongs to one load of a
-/// solution. It reads files into memory, so a build can overwrite them.
+/// solution. It reads files into memory, so a build can overwrite them. A session can hold on to an old solution, so
+/// nothing unloads the analyzers but the garbage collector.
 /// </remarks>
-internal sealed class LocalAnalyzers : IAnalyzerAssemblyLoader, IDisposable
+internal sealed class LocalAnalyzers : IAnalyzerAssemblyLoader
 {
     private readonly Context _context = new();
 
@@ -38,8 +39,6 @@ internal sealed class LocalAnalyzers : IAnalyzerAssemblyLoader, IDisposable
     public void AddDependencyLocation(string fullPath) => _context.Files[Path.GetFileNameWithoutExtension(fullPath)] = fullPath;
 
     public Assembly LoadFromPath(string fullPath) => _context.LoadFile(fullPath);
-
-    public void Dispose() => _context.Unload();
 
     private static bool IsBelow(string root, string path) =>
         path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);

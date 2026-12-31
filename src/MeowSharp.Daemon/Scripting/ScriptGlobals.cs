@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using MeowSharp.Daemon.Changes;
 using Microsoft.CodeAnalysis;
 
 namespace MeowSharp.Daemon.Scripting;
@@ -12,7 +13,7 @@ public sealed class ScriptGlobals
 {
     private readonly ConcurrentQueue<string> _notes = [];
 
-    /// <summary>The code as it is on disk when the run begins.</summary>
+    /// <summary>The code as it is on disk when the run begins, or after the last <see cref="ApplyAsync"/>.</summary>
     public Solution Solution { get; internal set; } = null!;
 
     /// <summary>The directory of the solution file.</summary>
@@ -20,6 +21,9 @@ public sealed class ScriptGlobals
 
     /// <summary>Is cancelled when the time is up or the client has gone. Pass it to Roslyn's methods.</summary>
     public CancellationToken Cancellation { get; internal set; }
+
+    /// <summary>Reads the code from disk again.</summary>
+    internal Func<CancellationToken, Task<Solution>> Reload { get; set; } = _ => throw new InvalidOperationException();
 
     /// <summary>What a build reports besides the diagnostics in source files.</summary>
     internal IEnumerable<string> BuildMessages { get; set; } = [];
@@ -47,7 +51,39 @@ public sealed class ScriptGlobals
         return await DiagnosticsAsync([project], project.Solution, minimum).ConfigureAwait(false);
     }
 
-    /// <summary>What the calls of this run have to tell the reader. Taking it empties it.</summary>
+    /// <summary>What a changed solution would do to the files and the diagnostics. It writes nothing.</summary>
+    /// <param name="changed">A solution made from <see cref="Solution"/>.</param>
+    public async Task<ChangeReport> DiffAsync(Solution changed)
+    {
+        ArgumentNullException.ThrowIfNull(changed);
+        var complete = await SolutionEdits.CompleteAsync(changed, Cancellation).ConfigureAwait(false);
+        return await DiffAsync(SnapshotMarker.OriginOf(changed), complete).ConfigureAwait(false);
+    }
+
+    /// <summary>What differs between two solutions, such as one from an earlier input and <see cref="Solution"/>.</summary>
+    /// <param name="before">The older one.</param>
+    /// <param name="after">The newer one.</param>
+    public async Task<ChangeReport> DiffAsync(Solution before, Solution after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        return await SolutionEdits.CompareAsync(Root, before, after, written: false, Cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes a changed solution to the files, all or none, and says what changed. It refuses when one of the files has
+    /// changed on disk since the solution was read. Afterwards, <see cref="Solution"/> has the new code.
+    /// </summary>
+    /// <param name="changed">A solution made from <see cref="Solution"/>.</param>
+    public async Task<ChangeReport> ApplyAsync(Solution changed)
+    {
+        ArgumentNullException.ThrowIfNull(changed);
+        var report = await SolutionEdits.WriteAsync(Root, changed, Cancellation).ConfigureAwait(false);
+        Solution = await Reload(Cancellation).ConfigureAwait(false);
+        return report;
+    }
+
+    /// <summary>What the calls of this run hav to tell the reader. Taking it empties it.</summary>
     internal IEnumerable<string> TakeNotes()
     {
         List<string> notes = [.. _notes.Distinct()];

@@ -42,7 +42,7 @@ public sealed class SessionMemoryTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task UseAsync(SolutionSnapshot snapshot)
     {
-        using var session = new Session(Path.GetTempPath());
+        using var session = new Session(Path.GetTempPath(), _ => Task.FromResult(snapshot.Solution));
         Assert.Equal(RunOutcome.Completed, await RunAsync($$"""
             record Box(int Value); var box = new Box(1); Func<int> f = () => box.Value;
             ((List<WeakReference>)AppDomain.CurrentDomain.GetData("{{Slot}}")).Add(new WeakReference(typeof(Box)));

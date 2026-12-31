@@ -15,7 +15,7 @@ namespace MeowSharp.Daemon.Scripting;
 /// Every input is compiled as the continuation of the one before and loaded into one collectible context, so closing
 /// the session frees all of it. One input runs at a time.
 /// </remarks>
-internal sealed class Session(string root) : IDisposable
+internal sealed class Session(string root, Func<CancellationToken, Task<Solution>> reload) : IDisposable
 {
     private const int MaxAnswer = 30_000;
 
@@ -107,6 +107,7 @@ internal sealed class Session(string root) : IDisposable
 
         _globals.Solution = snapshot.Solution;
         _globals.BuildMessages = snapshot.BuildMessages;
+        _globals.Reload = reload;
         using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         time.CancelAfter(timeout);
         _globals.Cancellation = time.Token;
