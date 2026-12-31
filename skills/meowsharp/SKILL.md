@@ -118,6 +118,8 @@ await ApplyAsync(changed)
 - **Notes** at the end of an answer count. After `INCOMPLETE`, a search
   that finds nothing proves nothing. Run `dotnet restore` first.
 - **Long answers are cut.** Count first, then select.
+- **Order.** Roslyn returns references and documents in any order. Sort
+  what you compare or show.
 - **Refused writes.** When `ApplyAsync` says that a file changed,
   somebody else edited it. Make the change again from `Solution`.
 - **Project files** aren't changed by `ApplyAsync`. Edit them as text.

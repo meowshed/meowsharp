@@ -50,13 +50,15 @@ there.
 
 ```csharp
 var paid = await FindAsync("Order.PaidAt");
+var uses = new List<string>();
 foreach (var place in (await SymbolFinder.FindReferencesAsync(paid, Solution)).SelectMany(r => r.Locations))
 {
     var root = await place.Document.GetSyntaxRootAsync();
     var assignment = root.FindNode(place.Location.SourceSpan).FirstAncestorOrSelf<AssignmentExpressionSyntax>();
     var isSet = assignment is not null && assignment.Left.Span.Contains(place.Location.SourceSpan);
-    Console.WriteLine($"{(isSet ? "set" : "read")} {place.Document.Name}: {assignment ?? root.FindNode(place.Location.SourceSpan).Parent}");
+    uses.Add($"{(isSet ? "set" : "read")} {place.Document.Name}: {assignment ?? root.FindNode(place.Location.SourceSpan).Parent}");
 }
+uses.Order()
 ```
 
 ```text
@@ -72,7 +74,7 @@ Loop over projects, not over references, and leave out generated files.
 foreach (var project in Solution.Projects)
 {
     var types = await SymbolFinder.FindSourceDeclarationsAsync(project, _ => true, SymbolFilter.Type);
-    foreach (var type in types.Where(t => !t.Locations[0].SourceTree.FilePath.Contains("/obj/")))
+    foreach (var type in types.Where(t => !t.Locations[0].SourceTree.FilePath.Contains("/obj/")).OrderBy(t => t.ToDisplayString()))
     {
         Console.WriteLine($"{project.Name}: {type.ToDisplayString()}");
     }
@@ -84,6 +86,6 @@ Shop: Shop.Checkout
 Shop: Shop.IOrderStore
 Shop: Shop.MemoryStore
 Shop: Shop.Order
-Shop: Shop.OrderService
 Shop: Shop.OrderPrinter
+Shop: Shop.OrderService
 ```
