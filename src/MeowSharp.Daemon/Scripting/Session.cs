@@ -106,6 +106,7 @@ internal sealed class Session(string root) : IDisposable
         var entry = Load(guarded, cancellationToken);
 
         _globals.Solution = snapshot.Solution;
+        _globals.BuildMessages = snapshot.BuildMessages;
         using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         time.CancelAfter(timeout);
         _globals.Cancellation = time.Token;
@@ -140,6 +141,7 @@ internal sealed class Session(string root) : IDisposable
             await answer.WriteLineAsync($"{Describe(e)}\nNothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         }
 
+        notes.AddRange(_globals.TakeNotes());
         if (answer.Total > MaxAnswer)
         {
             notes.Add($"The output was cut: {MaxAnswer} of {answer.Total} characters are shown. Select less, or count first.");

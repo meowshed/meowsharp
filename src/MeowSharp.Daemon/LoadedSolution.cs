@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 
@@ -14,7 +15,9 @@ namespace MeowSharp.Daemon;
 /// <param name="Loads">How many times it has been loaded from scratch.</param>
 /// <param name="Version">A number that grows whenever the code has changed.</param>
 /// <param name="Problems">Why answers can be incomplete.</param>
-internal sealed record SolutionSnapshot(Solution Solution, int Loads, int Version, IReadOnlyList<string> Problems);
+/// <param name="BuildMessages">What a build would also report, but not about a source file.</param>
+internal sealed record SolutionSnapshot(
+    Solution Solution, int Loads, int Version, IReadOnlyList<string> Problems, IEnumerable<string> BuildMessages);
 
 /// <summary>One solution, kept in memory and brought up to date with the disk on request.</summary>
 /// <remarks>
@@ -41,7 +44,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 _state = await LoadAsync(cancellationToken).ConfigureAwait(false);
                 _loads++;
                 _version++;
-                previous?.Workspace.Dispose();
+                previous?.Dispose();
             }
 
             if (await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false))
@@ -49,7 +52,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 _version++;
             }
 
-            return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems);
+            return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems, [.. _state.BuildMessages]);
         }
         finally
         {
@@ -59,7 +62,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
     public void Dispose()
     {
-        _state?.Workspace.Dispose();
+        _state?.Dispose();
         _gate.Dispose();
     }
 
@@ -94,34 +97,61 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
     }
 
     /// <summary>What one load produced, and what the disk looked like then.</summary>
-    private sealed class State
+    private sealed class State : IDisposable
     {
+        private readonly LocalAnalyzers _analyzers = new();
+        private readonly MSBuildWorkspace _workspace;
         private readonly Dictionary<string, FileStamp> _inputs;
         private readonly Dictionary<string, FileStamp> _texts;
         private readonly HashSet<string> _sources;
         private readonly string[] _directories;
+        private readonly ConcurrentQueue<string> _messages = [];
 
         public State(string path, MSBuildWorkspace workspace, DateTime started, IEnumerable<string> failures)
         {
-            Workspace = workspace;
-            Solution = workspace.CurrentSolution;
+            _workspace = workspace;
+            Solution = _analyzers.Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
             _directories = [.. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct()];
             _sources = SourceFiles.CSharpUnder(_directories);
 
             var assets = Solution.Projects.SelectMany(PossibleAssetsFiles).Distinct().ToList();
-            _inputs = Stamps(
-                [path, .. projectFiles, .. assets, .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
+            var analyzers = Solution.Projects.SelectMany(p => p.AnalyzerReferences).OfType<AnalyzerFileReference>().ToList();
+            foreach (var analyzer in analyzers)
+            {
+                // It tells about a failure only once, when something first asks for the analyzers.
+                analyzer.AnalyzerLoadFailed += (_, e) =>
+                {
+                    if (e.ErrorCode != AnalyzerLoadFailureEventArgs.FailureErrorCode.NoAnalyzers)
+                    {
+                        _messages.Enqueue($"The analyzers in {analyzer.FullPath} don't load: {e.Message}");
+                    }
+                };
+            }
+
+            _inputs = Stamps([path, .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
                 started);
             _texts = Stamps(Solution.Projects.SelectMany(TextDocuments).Select(d => d.FilePath).OfType<string>(), started);
+            var restore = Solution.Projects
+                .SelectMany(p => PossibleAssetsFiles(p).Where(File.Exists).Take(1).SelectMany(f => RestoreMessage.Read(p.Name, f)))
+                .ToList();
+            foreach (var message in restore)
+            {
+                _messages.Enqueue(message.ToString());
+            }
+
+            // MSBuildWorkspace calls the warnings of a restore failures too, but they leave nothing out.
+            var warnings = restore.Where(m => m is { IsWarning: true, Text.Length: > 0 }).Select(m => m.Text!).ToList();
+            failures = failures.Where(f => !warnings.Any(w => f.EndsWith(w, StringComparison.Ordinal)));
             Problems = [.. failures.Concat(Solution.Projects.SelectMany(FindProblems)).Distinct()];
         }
-
-        public MSBuildWorkspace Workspace { get; }
 
         public Solution Solution { get; private set; }
 
         public IReadOnlyList<string> Problems { get; }
+
+        /// <summary>What a build would also report, but not about a source file.</summary>
+        public IEnumerable<string> BuildMessages => _messages.Distinct();
 
         /// <summary>Whether a file was added or removed, or a file that MSBuild reads has changed.</summary>
         public bool StructureChanged() =>
@@ -164,6 +194,12 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
             }
 
             return changed;
+        }
+
+        public void Dispose()
+        {
+            _workspace.Dispose();
+            _analyzers.Dispose();
         }
 
         private static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>

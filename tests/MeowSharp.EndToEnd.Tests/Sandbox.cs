@@ -110,7 +110,7 @@ internal sealed partial class Sandbox : IAsyncDisposable
     [GeneratedRegex(@"^daemon (\d+),", RegexOptions.Multiline)]
     private static partial Regex DaemonLine();
 
-    private async Task<Outcome> RunAsync(string program, string[] arguments, string input = "")
+    public async Task<Outcome> RunAsync(string program, string[] arguments, string input = "")
     {
         using var process = Start(program, arguments);
         await process.StandardInput.WriteAsync(input);

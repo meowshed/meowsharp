@@ -70,4 +70,7 @@ imported MSBuild file with an unusual name is not noticed.
 ### Incomplete solutions
 
 An answer lists the failures that MSBuild reports, projects without
-references or without a restore, and projects in another language.
+references or without a restore, and projects in another language. A
+warning of NuGet isn't one of them, although Roslyn calls it a failure.
+Any other warning of MSBuild is listed, because Roslyn doesn't tell it
+from an error.

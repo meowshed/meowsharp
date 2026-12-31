@@ -60,3 +60,26 @@ from older code.
 - tests: [tests/MeowSharp.EndToEnd.Tests/SessionMemoryTests.cs]
 
 A closed session MUST free the memory of its code.
+
+## REQ-0011
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/DiagnosticsTests.cs]
+
+A script MUST be able to get the errors and warnings that a build
+reports in source files, with the settings, analyzers, and generators of
+each project, also for a changed solution that isn't written.
+
+## REQ-0012
+
+- class: functional
+- status: proposed
+- revised: 2026-12-31
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/DiagnosticsTests.cs]
+
+An answer with diagnostics MUST say when an analyzer of the solution is
+missing or older than its source, and what NuGet reported.
