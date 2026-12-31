@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>meowsharp</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MeowSharp.Daemon/MeowSharp.Daemon.csproj" />
+    <ProjectReference Include="../MeowSharp.Protocol/MeowSharp.Protocol.csproj" />
+  </ItemGroup>
+</Project>
