@@ -3,7 +3,10 @@
     "meowsharp": {
       "command": "mise",
       "args": ["exec", "--", "artifacts/dogfood/meowsharp", "mcp"],
-      "env": { "MEOWSHARP_JOURNAL": "artifacts/dogfood-journal.jsonl" }
+      "env": {
+        "MEOWSHARP_CHANNEL": "dogfood",
+        "MEOWSHARP_JOURNAL": "artifacts/dogfood-journal.jsonl"
+      }
     }
   }
 }

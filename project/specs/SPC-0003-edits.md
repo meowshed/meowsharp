@@ -3,7 +3,7 @@ id: SPC-0003
 artifact: spec
 status: live
 revised: 2026-12-31
-states: [REQ-0013, REQ-0014, REQ-0015]
+states: [REQ-0013, REQ-0014, REQ-0015, REQ-0016]
 ---
 
 # Diffs and edits
@@ -11,7 +11,8 @@ states: [REQ-0013, REQ-0014, REQ-0015]
 ## Status
 
 Implemented in `MeowSharp.Daemon/Changes`. Scripts use it through
-`DiffAsync` and `ApplyAsync`.
+`DiffAsync` and `ApplyAsync`, and through helpers that find and change
+code by its name.
 
 ## Scope
 
@@ -31,6 +32,20 @@ Roslyn doesn't tell what a changed solution was made from. Each snapshot
 therefore carries a marker that its changes inherit. With it, a change
 is what the script did, and edits that others made since are neither
 part of it nor undone. A snapshot keeps the texts as they were.
+
+### Code by name
+
+`FindAsync`, `SourceAsync`, `ReplaceAsync`, and `RewriteAsync` take the
+name of a type or member, with as much of its namespace and as many of
+its parameters as it takes to be unique. `Order.Order` is a constructor.
+All but `FindAsync` also take the path of a file.
+
+`ReplaceAsync` changes a text inside the named declaration only, and
+`RewriteAsync` the whole declaration with its comments. `AddFile` adds a
+file to the nearest project above it. Each returns a changed solution
+and takes one to continue from, so several edits become one change. In a
+file with mixed line endings, the changed declaration gets those of
+Unix.
 
 ### Comparing
 

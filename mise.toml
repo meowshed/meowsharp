@@ -43,7 +43,11 @@ run = "dotnet test --solution MeowSharp.slnx"
 
 [tasks.dogfood]
 description = "Install the working tree as the MeowSharp that .mcp.json runs; run verify first"
-run = "dotnet publish src/MeowSharp -c Release -o artifacts/dogfood"
+env = { MEOWSHARP_CHANNEL = "dogfood" }
+run = [
+  "test ! -x artifacts/dogfood/meowsharp || artifacts/dogfood/meowsharp stop",
+  "dotnet publish src/MeowSharp -c Release -o artifacts/dogfood",
+]
 
 [tasks.fmt]
 description = "Format C# code and add missing license headers"
