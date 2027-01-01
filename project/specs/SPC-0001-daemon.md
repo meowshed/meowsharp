@@ -66,12 +66,17 @@ read. It doesn't watch files, because watchers lose events when many
 files change at once.
 
 - When only the text of files changed, it replaces these texts.
-- When a C# file was added or removed, or a project file, a shared
+- When a C# file was added or removed, it changes the projects above the
+  file, if they take every C# file below their directory. They do when
+  neither the project file nor a shared file names `Compile` items or
+  their defaults, and the files loaded before were all of them.
+- When these projects have other rules, or a project file, a shared
   MSBuild file, or the result of a restore changed, it loads the whole
   solution again.
 
-A C# file that isn't part of any project also causes a reload. An
-imported MSBuild file with an unusual name is not noticed.
+A change of an imported MSBuild file with an unusual name isn't noticed.
+A rule in it that leaves out only files that don't exist yet isn't
+noticed either.
 
 ### Incomplete solutions
 

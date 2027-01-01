@@ -53,7 +53,8 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_state is null || _state.StructureChanged())
+            var updated = false;
+            if (_state is null || !_state.TryUpdateFiles(out updated))
             {
                 var previous = _state;
                 _state = await LoadAsync(cancellationToken).ConfigureAwait(false);
@@ -62,7 +63,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 previous?.Dispose();
             }
 
-            if (await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false))
+            if (await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false) || updated)
             {
                 _version++;
             }
@@ -118,7 +119,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         private readonly MSBuildWorkspace _workspace;
         private readonly Dictionary<string, FileStamp> _inputs;
         private readonly Dictionary<string, FileStamp> _texts;
-        private readonly HashSet<string> _sources;
+        private HashSet<string> _sources;
         private readonly string[] _directories;
         private readonly ConcurrentQueue<string> _messages = [];
 
@@ -184,10 +185,41 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         /// <summary>What a build would also report, but not about a source file.</summary>
         public IEnumerable<string> BuildMessages => _messages.Distinct();
 
-        /// <summary>Whether a file was added or removed, or a file that MSBuild reads has changed.</summary>
-        public bool StructureChanged() =>
-            _inputs.Any(input => FileStamp.Of(input.Key) != input.Value)
-            || !SourceFiles.CSharpUnder(_directories).SetEquals(_sources);
+        /// <summary>Takes in the C# files that were added or removed.</summary>
+        /// <param name="changed">Whether there were any.</param>
+        /// <returns>False when the solution has to be loaded again.</returns>
+        public bool TryUpdateFiles(out bool changed)
+        {
+            changed = false;
+            if (_inputs.Any(input => FileStamp.Of(input.Key) != input.Value))
+            {
+                return false;
+            }
+
+            var sources = SourceFiles.CSharpUnder(_directories);
+            if (sources.SetEquals(_sources))
+            {
+                return true;
+            }
+
+            if (DefaultItems.Update(Solution, _sources, sources) is not { } updated)
+            {
+                return false;
+            }
+
+            foreach (var file in _sources.Except(sources))
+            {
+                _texts.Remove(file);
+            }
+
+            foreach (var file in sources.Except(_sources))
+            {
+                _texts[file] = new FileStamp(default, -1);
+            }
+
+            (Solution, _sources, changed) = (SnapshotMarker.Mark(updated), sources, true);
+            return true;
+        }
 
         /// <summary>Replaces the texts that differ from the disk.</summary>
         /// <returns>Whether there were any.</returns>
