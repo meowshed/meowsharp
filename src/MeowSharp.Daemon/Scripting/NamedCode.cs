@@ -29,7 +29,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     {
         // The name of a type alone means the type, and Order.Order its constructor.
         var isConstructor = name.Split('(')[0].Split('.') is [.., var last, var again] && last == again;
-        var named = (await DeclarationsAsync(SimpleName(name)).ConfigureAwait(false)).Where(s => IsNamed(s, name))
+        var named = (await NamedAsync(name).ConfigureAwait(false))
             .ToLookup(s => s is IMethodSymbol { MethodKind: MethodKind.Constructor });
 
         // A type can also be in a namespace of the same name.
@@ -51,7 +51,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
             throw new ArgumentException($"{name} is ambiguous. Use one of these names:{List(found)}");
         }
 
-        var all = (await DeclarationsAsync(null).ConfigureAwait(false)).Where(s => s is not INamespaceSymbol).ToList();
+        var all = (await DeclarationsAsync(solution.Projects, null).ConfigureAwait(false)).Where(s => s is not INamespaceSymbol).ToList();
 
         // When the type is right and the member isn't, only the members of the type help.
         var type = name.LastIndexOf('.') is > 0 and var dot
@@ -166,15 +166,55 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         return string.Concat(symbols.Select(s => $"\n  {writer.Describe(s)}"));
     }
 
-    /// <summary>What the source declares, each once however many target frameworks compile it.</summary>
-    private async Task<IEnumerable<ISymbol>> DeclarationsAsync(string? name)
+    /// <summary>Everything with the name. Only the projects that declare it are compiled, with what they depend on.</summary>
+    private async Task<List<ISymbol>> NamedAsync(string name)
     {
-        var symbols = new List<ISymbol>();
-        foreach (var project in solution.Projects)
+        var path = name.Split('(')[0].Split('.');
+        var declares = await Task.WhenAll(solution.Projects.Select(p => Task.Run(() => DeclaresAsync(p, path), cancellationToken))).ConfigureAwait(false);
+        var found = await FindIn(solution.Projects.Where((_, i) => declares[i])).ConfigureAwait(false);
+
+        // What a source generator writes isn't in the documents.
+        return found.Count > 0 ? found : await FindIn(solution.Projects).ConfigureAwait(false);
+
+        async Task<List<ISymbol>> FindIn(IEnumerable<Project> projects) =>
+            [.. (await DeclarationsAsync(projects, path[^1]).ConfigureAwait(false)).Where(s => IsNamed(s, name))];
+    }
+
+    /// <summary>Whether the syntax of a project may declare the last name inside all the others.</summary>
+    private async Task<bool> DeclaresAsync(Project project, string[] path)
+    {
+        foreach (var document in project.Documents)
         {
-            symbols.AddRange(await SymbolFinder.FindSourceDeclarationsAsync(
-                project, n => name is null || n == name, SymbolFilter.TypeAndMember, cancellationToken).ConfigureAwait(false));
+            var text = (await document.GetTextAsync(cancellationToken).ConfigureAwait(false)).ToString();
+            if (path.All(n => text.Contains(n, StringComparison.Ordinal))
+                && await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is { } syntax
+                && syntax.DescendantTokens().Any(t => t.ValueText == path[^1] && t.Parent is not SimpleNameSyntax && path[..^1].All(Around(t).Contains)))
+            {
+                return true;
+            }
         }
+
+        return false;
+    }
+
+    /// <summary>The names of the types and namespaces that a token is in.</summary>
+    private static HashSet<string> Around(SyntaxToken token) =>
+    [
+        .. token.Parent!.AncestorsAndSelf().SelectMany(n => n switch
+        {
+            BaseTypeDeclarationSyntax type => [type.Identifier.ValueText],
+            BaseNamespaceDeclarationSyntax space => space.Name.DescendantTokens().Select(t => t.ValueText),
+            _ => Enumerable.Empty<string>(),
+        }),
+    ];
+
+    /// <summary>What the source declares, each once however many target frameworks compile it.</summary>
+    private async Task<IEnumerable<ISymbol>> DeclarationsAsync(IEnumerable<Project> projects, string? name)
+    {
+        var found = await Task.WhenAll(projects.Select(p => Task.Run(
+            () => SymbolFinder.FindSourceDeclarationsAsync(p, n => name is null || n == name, SymbolFilter.TypeAndMember, cancellationToken),
+            cancellationToken))).ConfigureAwait(false);
+        var symbols = found.SelectMany(s => s).ToList();
 
         // A constructor has the name of its type for a reader, but not for Roslyn.
         symbols.AddRange(symbols.OfType<INamedTypeSymbol>().SelectMany(t => t.InstanceConstructors).Where(c => !c.IsImplicitlyDeclared).ToList());
