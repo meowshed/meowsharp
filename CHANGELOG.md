@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `meowsharp install` connects the MCP server and the skill to Claude
+  Code, Codex, and opencode, `uninstall` removes them, and `doctor`
+  finds what is wrong.
 - A skill teaches agents to search, analyze, and refactor C# with
   MeowSharp.
 - Scripts find, show, and change code by its name with `FindAsync`,

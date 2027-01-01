@@ -3,6 +3,7 @@
 
 using MeowSharp;
 using MeowSharp.Protocol;
+using MeowSharp.Setup;
 
 const string Usage = """
     Usage: meowsharp <command>
@@ -19,6 +20,13 @@ const string Usage = """
                         --start            make the code as it is now the point to compare with
       mcp             Serve the Model Context Protocol on standard input and output.
       stop            End the daemon.
+      install [agent...] [--force]
+                      Connect the MCP server and the skill to claude, codex, and opencode, or only to those named.
+                      It keeps what you changed, unless --force is given.
+      uninstall [agent...] [--force]
+                      Remove what install added.
+      doctor [agent...]
+                      Check the .NET SDK, the daemon, and the server and the skill in each agent.
 
     Every command except stop starts the daemon when it isn't running. The daemon ends by itself after
     15 minutes without commands and connections. Set MEOWSHARP_IDLE_SECONDS to change that.
@@ -56,6 +64,10 @@ switch (args)
     case ["stop"]:
         CancelOnInterrupt();
         return await StopAsync().ConfigureAwait(false);
+
+    case ["install" or "uninstall" or "doctor", .. var options]:
+        CancelOnInterrupt();
+        return await SetUpAsync(args[0], options).ConfigureAwait(false);
 
     case ["help" or "--help" or "-h"]:
         Console.WriteLine(Usage);
@@ -175,6 +187,32 @@ async Task<int> AskAsync(Request request, Func<Response, int> show)
     }
 
     return Failure;
+}
+
+async Task<int> SetUpAsync(string command, string[] options)
+{
+    var force = command != "doctor" && options.Contains("--force");
+    var names = force ? options.Except(["--force"]).ToArray() : options;
+    if (names.FirstOrDefault(n => CodingAgent.All.All(a => a.Id != n)) is { } unknown)
+    {
+        await Console.Error.WriteLineAsync($"Unexpected {unknown}. The agents are {string.Join(", ", CodingAgent.All.Select(a => a.Id))}.").ConfigureAwait(false);
+        return UsageError;
+    }
+
+    var agents = CodingAgent.All.Where(a => names.Length == 0 ? a.IsFound : names.Contains(a.Id)).ToList();
+    if (agents.Count == 0 && command != "doctor")
+    {
+        await Console.Error.WriteLineAsync("No coding agent found: there is no claude, codex, or opencode in PATH.").ConfigureAwait(false);
+        return Failure;
+    }
+
+    var isGood = command switch
+    {
+        "install" => await SetupCommand.InstallAsync(agents, force, cancellation.Token).ConfigureAwait(false),
+        "uninstall" => await SetupCommand.UninstallAsync(agents, force, cancellation.Token).ConfigureAwait(false),
+        _ => await SetupCommand.DoctorAsync(agents, cancellation.Token).ConfigureAwait(false),
+    };
+    return isGood ? Success : Failure;
 }
 
 async Task<int> StopAsync()
