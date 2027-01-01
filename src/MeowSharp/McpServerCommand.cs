@@ -37,6 +37,9 @@ internal sealed class CSharpTool : IAsyncDisposable
     private DaemonConnection? _daemon;
     private bool _restarted;
 
+    // The last input, if it didn't compile. Nothing of it ran, so it can be corrected and sent again.
+    private (string Code, string Path)? _failed;
+
     [McpServerTool(Name = "csharp", Destructive = true, ReadOnly = false, OpenWorld = false)]
     [Description("""
         Runs C# against a .NET solution that is loaded in Roslyn. Use it for
@@ -89,21 +92,47 @@ internal sealed class CSharpTool : IAsyncDisposable
         What edits made elsewhere did since an earlier call that ran `var before = Solution;`:
           await DiffAsync(before, Solution)
 
+        When a long input doesn't compile, don't send it again. Pass the wrong piece as `replace` and the right one as `code`.
+
         Notes at the end of an answer say when it is incomplete, was cut, or uses values from older code.
         """)]
     public async Task<CallToolResult> RunAsync(
-        [Description("The C# statements to run.")] string code,
+        [Description("The C# statements to run. With `replace`, only the text to put in its place.")] string code,
+        [Description("A text that the last input has exactly once. Runs that input with `code` in its place. Only after a compile error.")] string? replace = null,
         [Description("A solution, a project, or a directory. The default is the directory the server started in.")] string? path = null,
         [Description("Forget everything from earlier calls first.")] bool reset = false,
         [Description("Stop the code after this many seconds.")] int timeoutSeconds = RunRequest.DefaultTimeoutSeconds,
         CancellationToken cancellationToken = default)
     {
-        var request = new RunRequest(Path.GetFullPath(path ?? "."), code, _session, reset, timeoutSeconds);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (replace is not null)
+            {
+                if (_failed is not { } failed)
+                {
+                    return Result("There is nothing to correct: the last input compiled. Nothing ran now. Send the code without `replace`.", isError: true);
+                }
+
+                var places = replace.Length == 0 ? 0 : failed.Code.Split(replace).Length - 1;
+                if (places != 1)
+                {
+                    return Result($"The text to replace is {places} times in the last input, not once. Nothing ran.", isError: true);
+                }
+
+                code = failed.Code.Replace(replace, code, StringComparison.Ordinal);
+                path ??= failed.Path;
+            }
+
+            var request = new RunRequest(Path.GetFullPath(path ?? "."), code, _session, reset, timeoutSeconds);
             _restarted = false;
+            _failed = null;
             var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response is RunResponse { Outcome: RunOutcome.CompileError })
+            {
+                _failed = (code, request.Path);
+            }
+
             string[] restart = _restarted && !reset
                 ? ["NEW SESSION: the daemon had ended and was started again. Variables from earlier calls are gone."]
                 : [];
