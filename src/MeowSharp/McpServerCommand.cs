@@ -66,6 +66,11 @@ internal sealed class CSharpTool : IAsyncDisposable
           var method = await FindAsync("OrderService.Submit");
           (await SymbolFinder.FindCallersAsync(method, Solution)).Select(c => (c.CallingSymbol, c.Locations.Count()))
 
+        For questions about the whole solution, ReferencesAsync gives an index of who refers to what. It is fast after the
+        first call, also after edits. Members that nothing refers to:
+          var index = await ReferencesAsync();
+          index.Declarations.Where(d => !d.IsGenerated && index.To(d.Name).Count == 0 && index.BasesOf(d.Name).Count == 0)
+
         Every method longer than 60 lines:
           var trees = await Task.WhenAll(Solution.Projects.SelectMany(p => p.Documents).Select(d => d.GetSyntaxRootAsync()));
           trees.SelectMany(t => t.DescendantNodes().OfType<MethodDeclarationSyntax>())
