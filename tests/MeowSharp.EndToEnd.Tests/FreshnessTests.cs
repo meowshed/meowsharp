@@ -18,17 +18,93 @@ public sealed class FreshnessTests
     }
 
     [Fact]
-    public async Task Added_and_deleted_files_are_seen()
+    public async Task Added_and_deleted_files_are_seen_without_loading_again()
     {
         await using var sandbox = new Sandbox();
         await sandbox.ExpectAsync("dotnet", "restore", "App");
         AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 1);
 
         sandbox.Write("App/Deep/Second.cs", "class Second; class Third;");
-        AssertLoaded(await sandbox.StatusAsync(), loads: 2, files: 2, types: 3);
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 2, types: 3);
 
         File.Delete(Path.Combine(sandbox.Root, "App", "First.cs"));
-        AssertLoaded(await sandbox.StatusAsync(), loads: 3, files: 1, types: 2);
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 2);
+    }
+
+    [Theory]
+    [InlineData("App/App.csproj", """<ItemGroup><Compile Remove="Old*.cs" /></ItemGroup>""")]
+    [InlineData("Directory.Build.targets", """<ItemGroup><Compile Remove="Old*.cs" /></ItemGroup>""")]
+    [InlineData("App/App.csproj", """<PropertyGroup><DefaultItemExcludes>$(DefaultItemExcludes);Old*.cs</DefaultItemExcludes></PropertyGroup>""")]
+    [InlineData("App/Own.props", """<ItemGroup><Compile Remove="Old*.cs" /></ItemGroup>""")]
+    public async Task A_new_file_that_a_rule_leaves_out_stays_out(string file, string rule)
+    {
+        await using var sandbox = new Sandbox();
+        var import = file.EndsWith("Own.props", StringComparison.Ordinal) ? """<Import Project="Own.props" />""" : "";
+        sandbox.Write("App/App.csproj", $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+              {import}{(file == "App/App.csproj" ? rule : "")}
+            </Project>
+            """);
+        if (file != "App/App.csproj")
+        {
+            sandbox.Write(file, $"<Project>{rule}</Project>");
+        }
+
+        // An import isn't read, so a file that its rule leaves out has to be there from the start.
+        sandbox.Write("App/Old0.cs", "class Old0;");
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 1);
+
+        sandbox.Write("App/Old1.cs", "class Old1;");
+
+        AssertLoaded(await sandbox.StatusAsync(), loads: 2, files: 1, types: 1);
+    }
+
+    [Fact]
+    public async Task Rules_of_other_projects_about_their_own_files_cause_no_reload()
+    {
+        await using var sandbox = new Sandbox();
+        sandbox.Write("All.slnx", """
+            <Solution><Project Path="App/App.csproj" /><Project Path="Other/Other.csproj" /></Solution>
+            """);
+        sandbox.Write("Other/Other.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+              <ItemGroup><Compile Remove="Fixtures/**/*.cs" /><Compile Include="../App/First.cs" Link="First.cs" /></ItemGroup>
+            </Project>
+            """);
+        await sandbox.ExpectAsync("dotnet", "restore", "All.slnx");
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 1);
+
+        sandbox.Write("App/Second.cs", "class Second;");
+
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 2, types: 2);
+    }
+
+    [Fact]
+    public async Task A_new_file_reaches_every_project_that_takes_it()
+    {
+        await using var sandbox = new Sandbox();
+        sandbox.Write("All.slnx", """
+            <Solution><Project Path="App/App.csproj" /><Project Path="Linked/Linked.csproj" /></Solution>
+            """);
+        sandbox.Write("App/App.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net11.0;netstandard2.0</TargetFrameworks></PropertyGroup></Project>
+            """);
+        sandbox.Write("Linked/Linked.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+              <ItemGroup><Compile Include="../App/*.cs" /></ItemGroup>
+            </Project>
+            """);
+        await sandbox.ExpectAsync("dotnet", "restore", "All.slnx");
+        const string Count = "Solution.Projects.Sum(p => p.Documents.Count(d => d.Name == \"Second.cs\"))";
+        Assert.Equal("0", (await sandbox.RunCodeAsync(Count)).Output.Trim());
+
+        sandbox.Write("App/Second.cs", "class Second;");
+
+        Assert.Equal("3", (await sandbox.RunCodeAsync(Count)).Output.Trim());
     }
 
     [Fact]
@@ -49,7 +125,7 @@ public sealed class FreshnessTests
 
         await GitAsync(sandbox, "switch", "-q", "main");
 
-        AssertLoaded(await sandbox.StatusAsync(), loads: 2, files: 1, types: 1);
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 1);
     }
 
     [Fact]
