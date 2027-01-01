@@ -114,12 +114,12 @@ public sealed class DaemonConnection : IAsyncDisposable
 
     private static Process Start(ProcessStartInfo daemon)
     {
-        // With streams of its own, the daemon doesn't hold on to the client's output, which someone may be reading.
+        // The daemon must not hold on to the client's output, which someone may be reading to its end, nor end with the
+        // client's terminal.
         daemon.UseShellExecute = false;
         daemon.CreateNoWindow = true;
-        daemon.RedirectStandardInput = true;
-        daemon.RedirectStandardOutput = true;
-        daemon.RedirectStandardError = true;
+        daemon.StartDetached = true;
+        daemon.InheritedHandles = [];
         return Process.Start(daemon) ?? throw new InvalidOperationException("The daemon process didn't start.");
     }
 }

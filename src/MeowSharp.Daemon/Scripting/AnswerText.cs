@@ -6,11 +6,20 @@ using System.Text;
 namespace MeowSharp.Daemon.Scripting;
 
 /// <summary>The text of an answer, up to a limit. Any thread may write to it.</summary>
-internal sealed class AnswerText(int limit) : TextWriter
+internal sealed class AnswerText : TextWriter
 {
     private readonly Lock _gate = new();
     private readonly StringBuilder _text = new();
+    private readonly int _limit;
     private long _total;
+
+    public AnswerText(int limit)
+    {
+        _limit = limit;
+
+        // An answer has the same text on every system.
+        NewLine = "\n";
+    }
 
     public override Encoding Encoding => Encoding.UTF8;
 
@@ -45,7 +54,7 @@ internal sealed class AnswerText(int limit) : TextWriter
         lock (_gate)
         {
             _total += value.Length;
-            var room = limit - _text.Length;
+            var room = _limit - _text.Length;
             _text.Append(value.Length <= room ? value : value[..room]);
         }
     }
