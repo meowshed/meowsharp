@@ -12,13 +12,15 @@ namespace MeowSharp.Daemon.References;
 /// Whether the code says so. It is only possible that a call of an interface or virtual member runs this
 /// implementation, and that a method used as a value is ever called.
 /// </param>
-/// <param name="Place">The place in the code, or null for the step from a member to what overrides or implements it.</param>
-public sealed record CallStep(SymbolName From, SymbolName To, bool IsCertain, Reference? Place);
+/// <param name="Place">The place in the code, or null when no single place says so.</param>
+/// <param name="IsLink">Whether the script added this step to the graph.</param>
+public sealed record CallStep(SymbolName From, SymbolName To, bool IsCertain, Reference? Place, bool IsLink = false);
 
 /// <summary>Which member calls which, also through interfaces and overrides.</summary>
 /// <remarks>
 /// Code in a lambda or a local function counts as code of the member around it. The initializer of a field counts as
-/// called by each constructor of its type. What the framework and reflection call isn't known.
+/// called by each constructor of its type. What the framework and reflection call isn't known, and a
+/// script can add it.
 /// </remarks>
 public sealed class CallGraph
 {
@@ -27,11 +29,17 @@ public sealed class CallGraph
     private readonly Func<Reference, bool> _where;
     private readonly ConcurrentDictionary<SymbolName, int> _leftOut = [];
     private readonly ConcurrentDictionary<SymbolName, int> _newlyLeftOut = [];
+    private readonly ILookup<SymbolName, CallStep> _linksFrom;
+    private readonly ILookup<SymbolName, CallStep> _linksTo;
     private readonly Lazy<ILookup<SymbolName, SymbolName>> _fields;
     private readonly Lazy<ILookup<SymbolName, SymbolName>> _constructors;
 
-    internal CallGraph(ReferenceIndex index, int maxTargets, Func<Reference, bool>? where)
+    internal CallGraph(
+        ReferenceIndex index, int maxTargets, Func<Reference, bool>? where, IEnumerable<(SymbolName From, SymbolName To)>? links)
     {
+        List<CallStep> added = [.. (links ?? []).Distinct().Select(link => new CallStep(link.From, link.To, false, null, IsLink: true))];
+        _linksFrom = added.ToLookup(s => s.From);
+        _linksTo = added.ToLookup(s => s.To);
         _index = index;
         _maxTargets = maxTargets;
         _where = where ?? (_ => true);
@@ -52,7 +60,7 @@ public sealed class CallGraph
         var calls = _index.From(member).Where(IsCall).Where(_where).Select(r => new CallStep(member, r.To, r.Kind != ReferenceKind.Value, r));
         var targets = TargetsOf(member).Select(t => new CallStep(member, t, false, null));
         var fields = IsConstructor(member) ? _fields.Value[TypeOf(member)].Select(f => new CallStep(member, f, true, null)) : [];
-        return calls.Concat(targets).Concat(fields);
+        return calls.Concat(targets).Concat(fields).Concat(_linksFrom[member]);
     }
 
     /// <summary>What calls a member, and what it can run in the place of.</summary>
@@ -64,7 +72,7 @@ public sealed class CallGraph
         var constructors = member.Id.StartsWith("F:", StringComparison.Ordinal)
             ? _constructors.Value[TypeOf(member)].Select(c => new CallStep(c, member, true, null))
             : [];
-        return calls.Concat(origins).Concat(constructors);
+        return calls.Concat(origins).Concat(constructors).Concat(_linksTo[member]);
     }
 
     /// <summary>The shortest way from a member to another, or an empty list when there is none.</summary>

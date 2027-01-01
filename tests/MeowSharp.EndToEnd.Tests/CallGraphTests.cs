@@ -101,6 +101,28 @@ public sealed class CallGraphTests
         Assert.Equal("0", outside.Output.Trim());
     }
 
+    [Fact]
+    public async Task A_script_can_add_what_a_framework_calls()
+    {
+        await using var sandbox = await CreateAsync();
+
+        var answer = await sandbox.RunCodeAsync("""
+            var calls = await CallsAsync(links: [(await NameAsync("NullStore.Save"), await NameAsync("Page.Saved"))]);
+            Console.WriteLine(calls.Reaching(await NameAsync("Disk.Write")).Any(c => c.From.Id == "M:NullStore.Save"));
+            calls.Path(await NameAsync("NullStore.Save"), await NameAsync("Disk.Write"))
+            """);
+
+        Assert.Equal(
+            """
+            True
+              M:NullStore.Save can lead to M:Page.Saved
+            First.cs:15: M:Page.Saved calls M:Disk.Write
+
+            """,
+            answer.Output,
+            ignoreLineEndingDifferences: true);
+    }
+
     private static async Task<Sandbox> CreateAsync()
     {
         var sandbox = new Sandbox();

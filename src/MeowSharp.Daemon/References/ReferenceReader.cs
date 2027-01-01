@@ -129,7 +129,7 @@ internal static class ReferenceReader
             switch (symbol)
             {
                 case INamedTypeSymbol type:
-                    DeclareType(name, type);
+                    DeclareType(name, type, node);
                     break;
                 case IMethodSymbol { OverriddenMethod: { } method }:
                     Link(name, method);
@@ -143,11 +143,21 @@ internal static class ReferenceReader
             }
         }
 
-        private void DeclareType(SymbolName name, INamedTypeSymbol type)
+        private void DeclareType(SymbolName name, INamedTypeSymbol type, SyntaxNode node)
         {
             foreach (var @base in type.Interfaces.Prepend(type.BaseType))
             {
                 Link(name, @base);
+            }
+
+            // `class Order(int id)` declares a constructor too.
+            foreach (var constructor in type.InstanceConstructors.Where(c =>
+                c.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == model.SyntaxTree && r.GetSyntax(cancellationToken) == node)))
+            {
+                if (SymbolName.Of(constructor) is { } primary)
+                {
+                    file.Declared.Add((primary, LineOf(NameOf(node))));
+                }
             }
 
             // A base class can have the implementation of an interface that only this type names.
