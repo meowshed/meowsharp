@@ -29,6 +29,30 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public async Task Await_with_a_parenthesis_waits_also_inside_a_block()
+    {
+        await using var sandbox = new Sandbox();
+
+        await PrintsAsync(
+            sandbox,
+            """
+            var names = new List<string>();
+            foreach (var text in new[] { "one" })
+            {
+                names.Add(await (Task.FromResult(text)));
+                names.Add((await (Task.FromResult(new { Text = await (Task.FromResult(text)) }))).Text.ToUpper());
+                var length = await (Task.FromResult(text)).ContinueWith(t => t.Result.Length) + 1;
+                names.Add($"{length}");
+                await (Task.CompletedTask);
+            }
+
+            string.Join(" ", names)
+            """,
+            "one ONE 4\n");
+        await FailsAsync(sandbox, "if (true)\n{\n    await (Task.CompletedTask);\n    Missing();\n}", "line 4: CS0103");
+    }
+
+    [Fact]
     public async Task Results_name_the_place()
     {
         await using var sandbox = new Sandbox();

@@ -62,6 +62,27 @@ public sealed class NamedCodeTests : ChangeTestBase
     }
 
     [Fact]
+    public async Task Source_leaves_out_what_a_generator_wrote_and_names_it()
+    {
+        await using var sandbox = await CreateAsync();
+        sandbox.Write("App/First.cs", """
+            using System.Text.RegularExpressions;
+            partial class Words
+            {
+                [GeneratedRegex("a+")]
+                private static partial Regex Word();
+            }
+
+            """);
+
+        var answer = await RunAsync(sandbox, "await SourceAsync(\"Words\")");
+
+        Assert.Contains("private static partial Regex Word();", answer, StringComparison.Ordinal);
+        Assert.EndsWith("// Generated parts aren't shown: RegexGenerator.g.cs", answer.TrimEnd(), StringComparison.Ordinal);
+        Assert.Equal(1, answer.Split("class Words").Length - 1);
+    }
+
+    [Fact]
     public async Task Edits_add_up_and_stay_inside_the_named_declaration()
     {
         await using var sandbox = await CreateAsync();

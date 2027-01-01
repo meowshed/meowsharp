@@ -98,6 +98,7 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
         string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var tree = CSharpSyntaxTree.ParseText(code, ParseOptions, $"input {_inputs + 1}", System.Text.Encoding.UTF8, cancellationToken);
+        tree = AwaitRewriter.Rewrite(tree, cancellationToken);
         var compilation = CSharpCompilation.CreateScriptCompilation(
             $"{_id}_{++_inputs}", tree, References.Value, Options, _last, typeof(object), typeof(ScriptGlobals));
         var model = compilation.GetSemanticModel(tree);

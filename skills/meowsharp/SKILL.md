@@ -119,8 +119,6 @@ await ApplyAsync(changed)
   that finds nothing proves nothing. Do what the note says first, such
   as `dotnet restore` or a build. The full text comes once in a session,
   then a short line.
-- **`await (`** inside a block is read as a call of a method `await`.
-  Await the inner task into a variable first.
 - **`NEW SESSION`** means that the daemon was started again. Declare
   your variables and functions again.
 - **Long answers are cut.** Count first, then select.
