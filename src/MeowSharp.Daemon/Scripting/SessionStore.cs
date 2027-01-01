@@ -24,7 +24,7 @@ internal sealed class SessionStore : IDisposable
         _solutions = solutions;
         _journal = journal;
         _time = time;
-        _sweep = time.CreateTimer(_ => CloseIdle(), null, SweepInterval, SweepInterval);
+        _sweep = time.CreateTimer(_ => Sweep(), null, SweepInterval, SweepInterval);
     }
 
     public async Task<RunResponse> RunAsync(RunRequest request, CancellationToken cancellationToken)
@@ -90,6 +90,24 @@ internal sealed class SessionStore : IDisposable
 
             return _sessions[key] = Create(loaded);
         }
+    }
+
+    private void Sweep()
+    {
+        CloseIdle();
+        HashSet<string> used;
+        lock (_gate)
+        {
+            // Its next request can be seconds away.
+            if (_sessions.Values.Any(s => s.IsBusy))
+            {
+                return;
+            }
+
+            used = [.. _sessions.Keys.Select(k => k.Solution)];
+        }
+
+        _solutions.FreeMemory(used.Contains);
     }
 
     private void CloseIdle()

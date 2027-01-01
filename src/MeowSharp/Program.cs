@@ -155,7 +155,7 @@ async Task<int> StopAsync()
 static void Print(StatusResponse status)
 {
     Console.WriteLine($"{status.Path}");
-    Console.WriteLine($"daemon {status.DaemonProcessId}, loaded {status.Loads} time(s)");
+    Console.WriteLine($"daemon {status.DaemonProcessId}, loaded {status.Loads} time(s), {status.Memory >> 20} MB of memory");
     foreach (var project in status.Projects)
     {
         Console.WriteLine($"  {project.Name}: {project.Documents} files, {project.Types} types");

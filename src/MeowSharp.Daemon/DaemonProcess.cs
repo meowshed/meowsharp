@@ -39,7 +39,7 @@ public static class DaemonProcess
 
         log.Write($"Started process {Environment.ProcessId} on {DaemonChannel.PipeName}.");
         _ = Task.Run(DiskCache.Trim);
-        using var solutions = new SolutionStore(log);
+        using var solutions = new SolutionStore(log, TimeProvider.System);
         ConsoleCapture.Install();
         using var sessions = new SessionStore(solutions, Journal.FromEnvironment(), TimeProvider.System);
         await new DaemonServer(solutions, sessions, log, IdleTimeout()).RunAsync(stop).ConfigureAwait(false);
