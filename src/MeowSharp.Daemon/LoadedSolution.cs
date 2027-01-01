@@ -169,7 +169,8 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         {
             NotBuilt = notBuilt;
             _workspace = workspace;
-            Solution = new LocalAnalyzers().Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
+            (var complete, var missing) = RemoveMissingAnalyzers(workspace.CurrentSolution);
+            Solution = new LocalAnalyzers().Use(complete, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
             _directories = [.. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct()];
             _sources = saved?.Sources ?? SourceFiles.CSharpUnder(_directories);
@@ -189,7 +190,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 };
             }
 
-            _inputs = Stamps([path, .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
+            _inputs = Stamps([path, .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. missing.SelectMany(m => m), .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
                 started);
 
             // Roslyn reads a text when something asks for it, which can be after the next change. The snapshot would
@@ -212,7 +213,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 !warnings.Any(w => f.EndsWith(w, StringComparison.Ordinal))
                 && !notBuilt.Any(p => f.Contains(p, StringComparison.Ordinal))
                 && !IsAboutRepeatedFile(f));
-            var problems = built.SelectMany(p => FindProblems(p).Select(text => (p.Name, Text: text)))
+            var problems = built.SelectMany(p => FindProblems(p).Concat(missing[p.Id].Select(DescribeMissing)).Select(text => (p.Name, Text: text)))
                 .GroupBy(p => p.Text, p => p.Name)
                 .Select(g => g.ToList() is [var only] ? $"{only}: {g.Key}" : $"{g.Count()} projects: {g.Key} They are {string.Join(", ", g)}.");
             Problems = [.. failures.Concat(problems).Distinct()];
@@ -342,6 +343,28 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
             .Where(p => failure.Contains($"'{p.FilePath}'", StringComparison.Ordinal))
             .SelectMany(p => p.AdditionalDocuments)
             .Any(d => failure.Contains($"'{d.FilePath}'", StringComparison.Ordinal));
+
+        private static string DescribeMissing(string file) =>
+            $"The analyzer {file} doesn't exist, so its diagnostics and the code it generates are missing. Build the solution.";
+
+        // Roslyn's searches fail on a reference to a file that doesn't exist. An analyzer of the solution has none before
+        // the first build.
+        private static (Solution Solution, ILookup<ProjectId, string> Missing) RemoveMissingAnalyzers(Solution solution)
+        {
+            var missing = new List<(ProjectId Project, string File)>();
+            foreach (var project in solution.Projects)
+            {
+                var home = System.IO.Path.GetDirectoryName(project.FilePath) ?? "/";
+                var gone = project.AnalyzerReferences.Where(r => r.FullPath is { } file && !File.Exists(System.IO.Path.GetFullPath(file, home))).ToList();
+                if (gone.Count > 0)
+                {
+                    missing.AddRange(gone.Select(r => (project.Id, System.IO.Path.GetFullPath(r.FullPath!, home))));
+                    solution = solution.WithProjectAnalyzerReferences(project.Id, project.AnalyzerReferences.Except(gone));
+                }
+            }
+
+            return (solution, missing.Distinct().ToLookup(m => m.Project, m => m.File));
+        }
 
         private static IEnumerable<string> FindProblems(Project project)
         {

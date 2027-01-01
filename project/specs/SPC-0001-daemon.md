@@ -125,3 +125,8 @@ A solution can leave projects out of its build. Problems of these
 projects aren't listed. A note names the projects once in a session, and
 `DiagnosticsAsync` of the whole solution leaves them out. The choice is
 that of a build without a configuration: Debug, and Any CPU.
+
+An analyzer whose file doesn't exist, such as one of the solution before
+its first build, is left out, because Roslyn's searches fail on it. The
+answer names the file and says to build. When the file appears, the
+solution is loaded again.

@@ -63,6 +63,29 @@ public sealed partial class DiagnosticsTests
     }
 
     [Fact]
+    public async Task An_analyzer_that_is_not_built_is_named_and_does_not_stop_a_search()
+    {
+        await using var sandbox = CreateSandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "All.slnx");
+        const string Search = """
+            var app = await Solution.Projects.First(p => p.Name.StartsWith("App")).GetCompilationAsync();
+            await SymbolFinder.FindImplementationsAsync(app.GetTypeByMetadataName("System.IDisposable"), Solution);
+            app.GetTypeByMetadataName("Made") is not null
+            """;
+
+        var before = await sandbox.RunCodeAsync(Search);
+        await BuildAsync(sandbox);
+        var after = await sandbox.RunCodeAsync(Search);
+
+        Assert.Equal("False", before.Output.Trim());
+        Assert.StartsWith("INCOMPLETE: 2 projects: The analyzer ", before.Error, StringComparison.Ordinal);
+        Assert.Contains("Rules.dll doesn't exist", before.Error, StringComparison.Ordinal);
+        Assert.Contains("Build the solution.", before.Error, StringComparison.Ordinal);
+        Assert.Equal("True", after.Output.Trim());
+        Assert.Empty(after.Error);
+    }
+
+    [Fact]
     public async Task Messages_of_a_restore_are_apart_from_the_code()
     {
         await using var sandbox = new Sandbox();
