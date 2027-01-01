@@ -183,6 +183,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 {
                     if (e.ErrorCode != AnalyzerLoadFailureEventArgs.FailureErrorCode.NoAnalyzers)
                     {
+                        BuildDiagnostics.NoteFailure(analyzer);
                         _messages.Enqueue($"The analyzers in {analyzer.FullPath} don't load: {e.Message}");
                     }
                 };

@@ -60,7 +60,7 @@ internal sealed record SavedOptions(
             options.Platform,
             options.GeneralDiagnosticOption,
             options.WarningLevel,
-            options.SpecificDiagnosticOptions,
+            Sorted(options.SpecificDiagnosticOptions),
             options.ConcurrentBuild,
             options.Deterministic,
             options.PublicSign,
@@ -71,7 +71,7 @@ internal sealed record SavedOptions(
             parse.DocumentationMode,
             parse.SpecifiedKind,
             [.. parse.PreprocessorSymbolNames],
-            parse.Features.ToDictionary());
+            Sorted(parse.Features));
 
         // Roslyn can have settings that the list above doesn't know, such as experimental ones.
         return HaveSameValues(options, saved.ToCompilationOptions("")) && HaveSameValues(parse, saved.ToParseOptions()) ? saved : null;
@@ -109,6 +109,10 @@ internal sealed record SavedOptions(
 
     public CSharpParseOptions ToParseOptions() =>
         new CSharpParseOptions(LanguageVersion, DocumentationMode, Kind, Symbols).WithFeatures(Features);
+
+    // The order of a dictionary differs between processes, and the name of an entry in the cache must not.
+    private static SortedDictionary<string, T> Sorted<T>(IEnumerable<KeyValuePair<string, T>> values) =>
+        new(values.ToDictionary(), StringComparer.Ordinal);
 
     private static bool HaveSameValues(object one, object other) => one.GetType()
         .GetProperties(BindingFlags.Public | BindingFlags.Instance)

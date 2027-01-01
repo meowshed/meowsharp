@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using MeowSharp.Daemon.Caching;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -14,17 +15,19 @@ namespace MeowSharp.Daemon;
 /// The compiler, the analyzers, and the source generators run with the settings of each project. A build stops at the
 /// first kind of error it meets, and this doesn't, so code with errors can show more here.
 /// What a project reports is kept as long as Roslyn keeps its compilation, which it does until the project or something
-/// it depends on changes.
+/// it depends on changes. It is also kept on disk for the next daemon.
 /// </remarks>
 internal static class BuildDiagnostics
 {
     private static readonly ConditionalWeakTable<Compilation, Known> Results = [];
+    private static readonly ConditionalWeakTable<AnalyzerReference, object> Failed = [];
 
     /// <summary>The diagnostics of the projects, ordered by place, each once however many projects report it.</summary>
     public static async Task<ImmutableArray<Diagnostic>> GetAsync(
         IEnumerable<Project> projects, DiagnosticSeverity minimum, CancellationToken cancellationToken)
     {
-        var found = await Task.WhenAll(projects.Select(p => Task.Run(() => GetAsync(p, cancellationToken), cancellationToken)))
+        var fingerprints = new ProjectFingerprints();
+        var found = await Task.WhenAll(projects.Select(p => Task.Run(() => GetAsync(p, fingerprints, cancellationToken), cancellationToken)))
             .ConfigureAwait(false);
         return
         [
@@ -57,8 +60,24 @@ internal static class BuildDiagnostics
         }
     }
 
-    private static async Task<IEnumerable<Diagnostic>> GetAsync(Project project, CancellationToken cancellationToken)
+    /// <summary>Notes that an analyzer didn't load, so that an incomplete result isn't kept for other daemons.</summary>
+    public static void NoteFailure(AnalyzerReference analyzer) => Failed.AddOrUpdate(analyzer, analyzer);
+
+    private static async Task<IEnumerable<Diagnostic>> GetAsync(
+        Project project, ProjectFingerprints fingerprints, CancellationToken cancellationToken)
     {
+        if (project.TryGetCompilation(out var ready) && Results.TryGetValue(ready, out var kept) && kept.IsFor(project))
+        {
+            return kept.Diagnostics;
+        }
+
+        // Without a compilation, this also saves compiling the project and what it depends on.
+        var name = await fingerprints.GetAsync(project, cancellationToken).ConfigureAwait(false);
+        if (name is not null && DiskCache.Read<List<SavedDiagnostic>>(name) is { } saved)
+        {
+            return await SavedDiagnostic.OpenAsync(saved, project, cancellationToken).ConfigureAwait(false);
+        }
+
         if (await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not CSharpCompilation compilation)
         {
             return [];
@@ -72,6 +91,13 @@ internal static class BuildDiagnostics
 
         var found = await FindAsync(project, compilation, cancellationToken).ConfigureAwait(false);
         Results.AddOrUpdate(compilation, new Known(project.AnalyzerOptions, project.AnalyzerReferences, found));
+
+        // AD0001 is the crash of an analyzer, which may not happen again.
+        if (name is not null && !project.AnalyzerReferences.Any(r => Failed.TryGetValue(r, out _)) && found.All(d => d.Id != "AD0001"))
+        {
+            DiskCache.Write(name, found.Where(d => !d.IsSuppressed).Select(SavedDiagnostic.Of).ToList());
+        }
+
         return found;
     }
 

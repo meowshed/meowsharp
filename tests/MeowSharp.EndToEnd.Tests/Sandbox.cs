@@ -101,6 +101,14 @@ internal sealed partial class Sandbox : IAsyncDisposable
         return Process.Start(start)!;
     }
 
+    /// <summary>Stops the daemon and waits until it is gone.</summary>
+    public async Task EndDaemonAsync()
+    {
+        using var daemon = Process.GetProcessById(DaemonOf(await StatusAsync()));
+        await MeowSharpAsync("stop");
+        await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
+    }
+
     public static int DaemonOf(Outcome status)
     {
         var match = DaemonLine().Match(status.Output);

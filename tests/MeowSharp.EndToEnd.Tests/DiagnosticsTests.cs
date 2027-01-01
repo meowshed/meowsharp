@@ -26,6 +26,15 @@ public sealed partial class DiagnosticsTests
         Assert.Equal(built, answer.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Empty(answer.Error);
 
+        // A new daemon takes them from the cache. The analyzers are older than it, but not older than the first one.
+        await sandbox.EndDaemonAsync();
+        await sandbox.RunCodeAsync(List);
+        await sandbox.EndDaemonAsync();
+        var known = await sandbox.RunCodeAsync(List);
+        var compiled = await sandbox.RunCodeAsync("Solution.Projects.Count(p => p.TryGetCompilation(out _))");
+        Assert.Equal(built, known.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal("0", compiled.Output.Trim());
+
         // Each of these stands for a setting or a source of diagnostics. Without them, the comparison would prove little.
         string[] ids = ["CS0219", "CS0612", "CS1030", "CA1805", "MEOW001", "MEOW002"];
         Assert.All(ids, id => Assert.Contains(built, d => d.EndsWith(id, StringComparison.Ordinal)));

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Diagnostics;
-
 namespace MeowSharp.EndToEnd.Tests;
 
 public sealed class CacheTests
@@ -39,6 +37,28 @@ public sealed class CacheTests
         Assert.Contains("CS0219", loaded.Output, StringComparison.Ordinal);
         Assert.Equal(loaded, restored);
         await EndDaemonAsync(sandbox, loads: 0);
+    }
+
+    [Fact]
+    public async Task Diagnostics_of_an_earlier_daemon_have_all_that_scripts_use()
+    {
+        const string Details = """
+            foreach (var d in await DiagnosticsAsync(minimum: DiagnosticSeverity.Hidden))
+                Console.WriteLine($"{d} {d.Severity} {d.DefaultSeverity} {d.WarningLevel} {d.Descriptor.Category} {d.Descriptor.Title} {d.Descriptor.HelpLinkUri} {string.Join(",", d.Properties.OrderBy(p => p.Key))} {d.Location.SourceSpan} {d.Location.SourceTree?.FilePath} {d.Location.GetMappedLineSpan()} {string.Join(",", d.AdditionalLocations)}");
+            """;
+        await using var sandbox = await CreateAsync();
+        sandbox.Write("Library/Mapped.cs", "public class Mapped { int M() {\n#line 7 \"form.txt\"\nint a = 1; return 2; } }\n");
+        sandbox.Write("App/Broken.cs", "class Broken : Missing;");
+        var first = await sandbox.RunCodeAsync(Details);
+        await sandbox.EndDaemonAsync();
+
+        var second = await sandbox.RunCodeAsync(Details);
+        var compiled = await sandbox.RunCodeAsync("Solution.Projects.Count(p => p.TryGetCompilation(out _))");
+
+        Assert.Contains("CS0246", first.Output, StringComparison.Ordinal);
+        Assert.Contains("form.txt", first.Output, StringComparison.Ordinal);
+        Assert.Equal(first, second);
+        Assert.Equal("0", compiled.Output.Trim());
     }
 
     [Fact]
@@ -156,8 +176,6 @@ public sealed class CacheTests
     {
         var status = await sandbox.StatusAsync();
         Assert.Contains($", loaded {loads} time(s)", status.Output, StringComparison.Ordinal);
-        using var daemon = Process.GetProcessById(Sandbox.DaemonOf(status));
-        await sandbox.MeowSharpAsync("stop");
-        await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
+        await sandbox.EndDaemonAsync();
     }
 }
