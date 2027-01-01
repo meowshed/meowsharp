@@ -9,6 +9,7 @@ namespace MeowSharp.Protocol;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(StatusRequest), "status")]
 [JsonDerivedType(typeof(RunRequest), "run")]
+[JsonDerivedType(typeof(CheckRequest), "check")]
 [JsonDerivedType(typeof(StopRequest), "stop")]
 public abstract record Request;
 
@@ -28,6 +29,11 @@ public sealed record RunRequest(string Path, string Code, string? Session, bool 
     public const int DefaultTimeoutSeconds = 50;
 }
 
+/// <summary>Asks which errors and warnings are new since an earlier point.</summary>
+/// <param name="Path">The same as for <see cref="StatusRequest"/>.</param>
+/// <param name="Start">Whether the code as it is now becomes the point to compare with.</param>
+public sealed record CheckRequest(string Path, bool Start) : Request;
+
 /// <summary>Ends the daemon.</summary>
 public sealed record StopRequest : Request;
 
@@ -35,6 +41,7 @@ public sealed record StopRequest : Request;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(StatusResponse), "status")]
 [JsonDerivedType(typeof(RunResponse), "run")]
+[JsonDerivedType(typeof(CheckResponse), "check")]
 [JsonDerivedType(typeof(StoppingResponse), "stopping")]
 [JsonDerivedType(typeof(ErrorResponse), "error")]
 public abstract record Response;
@@ -84,6 +91,19 @@ public enum RunOutcome
 /// <param name="Text">What the code printed and its result, or the errors.</param>
 /// <param name="Notes">What the reader has to know to trust the text: incomplete loading, old values, cut output.</param>
 public sealed record RunResponse(RunOutcome Outcome, string Text, IReadOnlyList<string> Notes) : Response;
+
+/// <summary>What is new since a point.</summary>
+/// <param name="IsNewPoint">Whether there was nothing to compare with, so that the code as it is now became the point.</param>
+/// <param name="Total">How many errors and warnings there are, old and new.</param>
+/// <param name="New">The new errors and warnings with their places.</param>
+/// <param name="Messages">What else a build would report since then.</param>
+/// <param name="Problems">Why the answer can be incomplete.</param>
+public sealed record CheckResponse(
+    bool IsNewPoint,
+    int Total,
+    IReadOnlyList<string> New,
+    IReadOnlyList<string> Messages,
+    IReadOnlyList<string> Problems) : Response;
 
 /// <summary>The daemon is about to end.</summary>
 public sealed record StoppingResponse : Response;

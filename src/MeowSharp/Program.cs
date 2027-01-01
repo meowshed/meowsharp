@@ -14,6 +14,9 @@ const string Usage = """
                         --session <name>   remember what the code declares for the next run with this name
                         --reset            forget what the session remembers first
                         --timeout <sec>    stop the code after this time, 50 seconds by default
+      check [path]    Show the errors and warnings that are new since an earlier point, however the code was edited.
+                      It prints nothing and succeeds when there are none.
+                        --start            make the code as it is now the point to compare with
       mcp             Serve the Model Context Protocol on standard input and output.
       stop            End the daemon.
 
@@ -41,6 +44,10 @@ switch (args)
     case ["run", .. var options]:
         CancelOnInterrupt();
         return await RunAsync(options).ConfigureAwait(false);
+
+    case ["check", .. var options] when options.Except(["--start"]).Count() < 2 && !options.Except(["--start"]).Any(o => o.StartsWith('-')):
+        CancelOnInterrupt();
+        return await CheckAsync(Path.GetFullPath(options.FirstOrDefault(o => o != "--start") ?? "."), options.Contains("--start")).ConfigureAwait(false);
 
     case ["mcp"]:
         await McpServerCommand.RunAsync().ConfigureAwait(false);
@@ -112,6 +119,38 @@ async Task<int> RunAsync(string[] options)
         return run.Outcome == RunOutcome.Completed ? Success : Failure;
     }).ConfigureAwait(false);
 }
+
+Task<int> CheckAsync(string path, bool start) => AskAsync(new CheckRequest(path, start), response =>
+{
+    const int MaxShown = 50;
+    var check = (CheckResponse)response;
+    foreach (var problem in check.Problems)
+    {
+        Console.Error.WriteLine($"INCOMPLETE: {problem}");
+    }
+
+    foreach (var message in check.Messages)
+    {
+        Console.Error.WriteLine($"BUILD: {message}");
+    }
+
+    if (check.IsNewPoint && !start)
+    {
+        Console.Error.WriteLine($"There was no earlier point. What comes after the {check.Total} error(s) and warning(s) of now is new.");
+    }
+
+    foreach (var diagnostic in check.New.Take(MaxShown))
+    {
+        Console.WriteLine(diagnostic);
+    }
+
+    if (check.New.Count > MaxShown)
+    {
+        Console.WriteLine($"and {check.New.Count - MaxShown} more");
+    }
+
+    return check.New.Count == 0 && check.Problems.Count == 0 ? Success : Failure;
+});
 
 async Task<int> AskAsync(Request request, Func<Response, int> show)
 {
