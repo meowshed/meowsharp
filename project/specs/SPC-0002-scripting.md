@@ -4,7 +4,16 @@ artifact: spec
 status: live
 revised: 2026-12-31
 states:
-  [REQ-0006, REQ-0007, REQ-0008, REQ-0009, REQ-0010, REQ-0011, REQ-0012]
+  [
+    REQ-0006,
+    REQ-0007,
+    REQ-0008,
+    REQ-0009,
+    REQ-0010,
+    REQ-0011,
+    REQ-0012,
+    REQ-0015,
+  ]
 ---
 
 # Scripts and sessions
@@ -63,6 +72,18 @@ print with their file and line. An answer holds 30,000 characters.
 A compile error comes with the members or overloads that exist. Notes
 name an incomplete load, cut output, and variables that got their value
 before the code changed, except numbers and texts.
+
+### References
+
+`ReferencesAsync` returns an index of every reference to a type or
+member in the solution, with its place, the member around it, and how it
+is used. It has each place that Roslyn's `FindReferencesAsync` finds and
+also those in generated code. Not in it are the call of a base
+constructor that the code doesn't write, and uses by reflection.
+
+The index has a part for each project. A part is kept in memory and in
+the cache until the project or something it depends on changes, like the
+diagnostics.
 
 ### Diagnostics
 

@@ -132,7 +132,7 @@ await ApplyAsync(changed)
 ## More examples
 
 - [Search](references/search.md): callers, implementations, references,
-  outlines.
+  outlines, and the index for questions about the whole solution.
 - [Analysis](references/analysis.md): diagnostics, your own rules in
   syntax and meaning, unused code, data flow.
 - [Refactoring](references/refactoring.md): rename, signatures, your own

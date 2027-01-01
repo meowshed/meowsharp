@@ -89,3 +89,46 @@ Shop: Shop.Order
 Shop: Shop.OrderPrinter
 Shop: Shop.OrderService
 ```
+
+## Many questions about the whole solution
+
+`ReferencesAsync` gives an index of who refers to what. The first call
+reads all code. After that, each question is quick, also after an edit
+and in a new session. Use it instead of a search for each symbol.
+
+```csharp
+var index = await ReferencesAsync();
+index.To(await FindAsync("Order.PaidAt")).OrderBy(r => r.Path)
+```
+
+```text
+Checkout.cs:8: M:Shop.Checkout.Run(Shop.Order) reads P:Shop.Order.PaidAt
+OrderService.cs:7: M:Shop.OrderService.Submit(Shop.Order) writes P:Shop.Order.PaidAt
+```
+
+- `To` has the references to a symbol itself. Calls through an interface
+  refer to the member of the interface: ask `BasesOf` and `DerivedFrom`
+  for the way between them.
+- `From` has what a member refers to, and `All` and `Declarations` have
+  everything.
+- `Kind` tells a call from a write. The code can also refer to something
+  without naming it: `foreach`, `await`, `using`, and conversions are
+  there as calls.
+- A constructor without `: base(...)` doesn't show its call of the base
+  constructor. Reflection and the framework are never there.
+
+Members of the project that nothing refers to, and that don't implement
+or override anything:
+
+```csharp
+index.Declarations
+    .Where(d => !d.IsGenerated && index.To(d.Name).Count == 0 && index.BasesOf(d.Name).Count == 0)
+    .OrderBy(d => d.Path).ThenBy(d => d.Line)
+```
+
+```text
+Checkout.cs:5: M:Shop.Checkout.Run(Shop.Order)
+Checkout.cs:11: M:Shop.Checkout.Total(System.Collections.Generic.IEnumerable{Shop.Order},System.Decimal)
+OrderService.cs:11: M:Shop.OrderService.Cancel(System.Int32)
+OrderService.cs:24: M:Shop.OrderService.Round(System.Decimal)
+```

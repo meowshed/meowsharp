@@ -3,6 +3,7 @@
 
 using System.Collections;
 using System.Runtime.CompilerServices;
+using MeowSharp.Daemon.References;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FindSymbols;
 
@@ -53,11 +54,24 @@ internal sealed class ResultWriter(string root)
         ReferenceLocation reference => Place(reference.Location),
         ReferencedSymbol referenced =>
             $"{Describe(referenced.Definition)}: {string.Join(", ", referenced.Locations.Select(l => Place(l.Location)))}",
+        Reference reference => $"{Relative(reference.Path)}:{reference.Line}: {reference.From} {Verb(reference.Kind)} {reference.To}",
+        Declaration declaration => $"{Relative(declaration.Path)}:{declaration.Line}: {declaration.Name}",
         Document document => Relative(document.FilePath ?? document.Name),
         Project project => project.Name,
         ITuple tuple => string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Describe(tuple[i]))),
         IEnumerable nested => $"[{string.Join(", ", nested.Cast<object?>().Select(Describe))}]",
         _ => value.ToString() ?? "",
+    };
+
+    private static string Verb(ReferenceKind kind) => kind switch
+    {
+        ReferenceKind.Type => "uses type",
+        ReferenceKind.Call => "calls",
+        ReferenceKind.Value => "passes",
+        ReferenceKind.Read => "reads",
+        ReferenceKind.Write => "writes",
+        ReferenceKind.ReadWrite => "reads and writes",
+        _ => "names",
     };
 
     private string At(Location? location) => location is { IsInSource: true } ? $" at {Place(location)}" : "";

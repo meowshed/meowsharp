@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using MeowSharp.Daemon.Changes;
+using MeowSharp.Daemon.References;
 using Microsoft.CodeAnalysis;
 
 namespace MeowSharp.Daemon.Scripting;
@@ -124,6 +125,14 @@ public sealed class ScriptGlobals
     /// <param name="text">The content.</param>
     /// <param name="solution">The solution to change, or null for <see cref="Solution"/>.</param>
     public Solution AddFile(string file, string text, Solution? solution = null) => In(solution).AddFile(file, text);
+
+    /// <summary>
+    /// Who refers to what in the whole solution, with generated code. The first call reads all code. Later calls read
+    /// only what an edit can have changed.
+    /// </summary>
+    /// <param name="solution">A changed solution, or null for the code on disk.</param>
+    public Task<ReferenceIndex> ReferencesAsync(Solution? solution = null) =>
+        ReferenceIndex.CreateAsync(solution ?? Solution, Cancellation);
 
     private NamedCode In(Solution? solution) => new(solution ?? Solution, Root, Cancellation);
 

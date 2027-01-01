@@ -40,6 +40,7 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
             "Microsoft.CodeAnalysis.Diagnostics", "Microsoft.CodeAnalysis.Editing", "Microsoft.CodeAnalysis.FindSymbols",
             "Microsoft.CodeAnalysis.FlowAnalysis", "Microsoft.CodeAnalysis.Formatting", "Microsoft.CodeAnalysis.Operations",
             "Microsoft.CodeAnalysis.Rename", "Microsoft.CodeAnalysis.Simplification", "Microsoft.CodeAnalysis.Text",
+            "MeowSharp.Daemon.References",
         ]);
 
     private static readonly Lazy<MetadataReference[]> References = new(() =>
