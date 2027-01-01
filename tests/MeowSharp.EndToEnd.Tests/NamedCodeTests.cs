@@ -51,6 +51,25 @@ public sealed class NamedCodeTests : ChangeTestBase
     }
 
     [Fact]
+    public async Task Only_projects_that_declare_the_name_are_compiled()
+    {
+        await using var sandbox = await CreateAsync();
+        sandbox.Write("App/First.cs", Shop);
+
+        var compiled = await RunAsync(sandbox, """
+            var two = Solution.AddProject("Other", "Other", LanguageNames.CSharp)
+                .AddDocument("Other.cs", "class Parcel { Shop.Order order; void Submit() { } }").Project.Solution;
+            bool IsCompiled() => two.Projects.Single(p => p.Name == "Other").TryGetCompilation(out _);
+            await FindAsync("Order.Submit()", two);
+            Console.WriteLine(IsCompiled());
+            Console.WriteLine((await FindAsync("Parcel.Submit", two)).Kind);
+            Console.WriteLine(IsCompiled());
+            """);
+
+        Assert.Equal("False\nMethod\nTrue\n", compiled);
+    }
+
+    [Fact]
     public async Task Source_is_the_whole_declaration_with_its_place()
     {
         await using var sandbox = await CreateAsync();

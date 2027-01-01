@@ -55,6 +55,10 @@ Roslyn knows what each name means and the diff shows every new error.
 4. Write it with `ApplyAsync`.
 5. Run the tests of the project. Diagnostics don't find wrong logic.
 
+You don't need a build to see whether the change compiles. When the code
+compiled before, a diff with no new errors and without the note
+`INCOMPLETE` says the same, and it is faster.
+
 ```csharp
 await SourceAsync("OrderService.Submit")
 ```
