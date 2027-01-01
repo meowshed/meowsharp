@@ -32,6 +32,9 @@ Roslyn knows what each name means and the diff shows every new error.
 - **Use it for custom analysis**: a rule of the project, a measure, or
   the list of places that a migration has to touch.
 - **Use it to check** any change.
+- **Check edits made elsewhere** from the shell with `meowsharp check`.
+  It shows the errors and warnings that are new since
+  `meowsharp check --start`, and nothing when there are none.
 - **Use text search** for words in comments, texts, and files that
   aren't C#.
 - **Use your ordinary edit tool** for a small edit that you can see in

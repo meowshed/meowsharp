@@ -54,3 +54,15 @@ endings.
 A name that fits nothing or several things MUST be an error that lists
 names that exist, and a text to replace that isn't there exactly once
 MUST be an error.
+
+## REQ-0023
+
+- class: functional
+- status: proposed
+- revised: 2027-01-01
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/CheckTests.cs]
+
+A command MUST show the errors and warnings that are new since an
+earlier point, for edits made with any tool, and nothing when there are
+none. An incomplete load MUST NOT look like a clean result.

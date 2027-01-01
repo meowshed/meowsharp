@@ -2,8 +2,8 @@
 id: SPC-0003
 artifact: spec
 status: live
-revised: 2026-12-31
-states: [REQ-0013, REQ-0014, REQ-0015, REQ-0016]
+revised: 2027-01-01
+states: [REQ-0013, REQ-0014, REQ-0015, REQ-0016, REQ-0023]
 ---
 
 # Diffs and edits
@@ -58,6 +58,26 @@ Diagnostics are compared for the changed projects and those that depend
 on them, or for all projects after a reload. An old diagnostic is the
 same as a new one with the same message when it is at the line where its
 line went, on a line with the same text, or in the same changed stretch.
+
+### Checking edits made elsewhere
+
+`meowsharp check` shows the errors and warnings that are new since an
+earlier point, for edits made with any tool. `check --start` makes the
+code as it is now that point. It stays the same until the next
+`--start`, so an error is shown until it is fixed. Each solution has one
+point. It is kept in the cache, or in the daemon when the cache is off.
+
+The point has no code, only what the diagnostics said, in which file,
+and on a line with which text. A diagnostic is an old one when one with
+the same words was on a line with the same text, or else in the same
+file. So one that replaces another with the same words in one file isn't
+found.
+
+A check prints nothing and succeeds when nothing is new. It fails on new
+errors and warnings, and on an incomplete load, which it names. Without
+an earlier point, it says so and makes one. A new message of the build,
+such as an analyzer that is older than its source, is shown but doesn't
+fail the check.
 
 ### Writing
 
