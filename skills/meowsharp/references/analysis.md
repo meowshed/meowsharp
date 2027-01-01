@@ -174,6 +174,46 @@ OrderService.cs:8: M:Shop.OrderService.Submit(Shop.Order) calls M:Shop.IOrderSto
   options, event handlers, and background services. Add such steps as
   [links](frameworks.md).
 
+## The tests that reach a member
+
+Use this to see which tests to run first after a change. The tests here
+are only an example in memory.
+
+```csharp
+async Task<IEnumerable<object>> TestsOf(string name, Solution solution)
+{
+    var isTest = new System.Text.RegularExpressions.Regex(@"\.(Fact|Theory|Test|TestCase|TestMethod)Attribute\.#ctor");
+    var tests = (await ReferencesAsync(solution)).All.Where(r => isTest.IsMatch(r.To.Id)).Select(r => r.From).ToHashSet();
+    var steps = (await CallsAsync(solution: solution)).Reaching(await NameAsync(name, solution));
+    return steps.Select(s => s.From).Distinct().Where(tests.Contains).Select(t => (object)t);
+}
+
+var tested = AddFile("Tests.cs", """
+    namespace Shop;
+    class FactAttribute : Attribute;
+    class CheckoutTests
+    {
+        [Fact] public void Pays() => new Checkout(new OrderService(new MemoryStore())).Run(new Order(1, 2));
+        [Fact] public void Adds_up() => Checkout.Total([], 0);
+    }
+    """);
+await TestsOf("MemoryStore.Save", tested)
+```
+
+```text
+M:Shop.CheckoutTests.Pays
+```
+
+- **Don't skip the other tests because of this list.** It misses tests
+  that start another process, use reflection, or send a request. An
+  empty list doesn't mean that no test covers the member.
+- **The list can be far too long.** In a large web application, with
+  [links](frameworks.md), it had 618 of 4,359 tests for a change that
+  broke 10. Then run the tests of the changed project and of those that
+  depend on it.
+- **Without links**, it also misses what dependency injection and the
+  framework connect.
+
 ## What a piece of code reads and writes
 
 This tells which parameters and results a method needs when you extract
