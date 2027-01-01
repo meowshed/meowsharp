@@ -12,6 +12,9 @@ public static class DaemonChannel
     /// <summary>The environment variable that replaces the default name, so that a test gets a daemon of its own.</summary>
     public const string NameVariable = "MEOWSHARP_CHANNEL";
 
+    /// <summary>The environment variable that moves the cache to another directory, or switches it off with `off`.</summary>
+    public const string CacheVariable = "MEOWSHARP_CACHE";
+
     // A Unix socket path is limited to about 104 bytes, so the name stays short.
     private const int HashLength = 16;
 
@@ -39,6 +42,10 @@ public static class DaemonChannel
 
     /// <summary>The daemon's log.</summary>
     public static string LogFile => Path.Combine(StateDirectory, $"{Name}.log");
+
+    /// <summary>Whether a value of <see cref="CacheVariable"/> switches the cache off.</summary>
+    /// <param name="value">The value.</param>
+    public static bool IsCacheOff(string value) => string.Equals(value, "off", StringComparison.OrdinalIgnoreCase);
 
     private static string DefaultName()
     {

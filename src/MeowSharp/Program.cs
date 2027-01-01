@@ -19,6 +19,7 @@ const string Usage = """
 
     Every command except stop starts the daemon when it isn't running. The daemon ends by itself after
     15 minutes without commands and connections. Set MEOWSHARP_IDLE_SECONDS to change that.
+    It keeps results in a cache in your user directory. Set MEOWSHARP_CACHE to another directory, or to off.
     """;
 
 const int Success = 0;

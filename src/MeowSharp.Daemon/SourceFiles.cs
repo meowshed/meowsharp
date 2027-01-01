@@ -35,7 +35,26 @@ internal static class SourceFiles
     /// The project file decides which of them it compiles. This set only tells when to ask it again, so a file too
     /// many costs a reload and never a wrong answer.
     /// </remarks>
-    public static HashSet<string> CSharpUnder(IEnumerable<string> directories)
+    public static HashSet<string> CSharpUnder(IEnumerable<string> directories) => Under(directories, [".cs"]);
+
+    /// <summary>Every file that MSBuild can import, in the repository of a path or else in its directory.</summary>
+    public static HashSet<string> ImportsAround(string path)
+    {
+        var home = Path.GetDirectoryName(path)!;
+        var root = home;
+        for (var current = home; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (Path.Exists(Path.Combine(current, ".git")))
+            {
+                root = current;
+                break;
+            }
+        }
+
+        return Under([root], [".props", ".targets", ".projitems", ".user", ".slnx", ".sln", ".slnf"]);
+    }
+
+    private static HashSet<string> Under(IEnumerable<string> directories, string[] extensions)
     {
         var found = new HashSet<string>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -51,7 +70,7 @@ internal static class SourceFiles
             {
                 if (entry is FileInfo)
                 {
-                    if (entry.Extension.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                    if (extensions.Contains(entry.Extension, StringComparer.OrdinalIgnoreCase))
                     {
                         found.Add(entry.FullName);
                     }

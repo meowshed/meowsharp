@@ -3,7 +3,8 @@ id: SPC-0001
 artifact: spec
 status: live
 revised: 2027-01-01
-states: [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005, REQ-0013]
+states:
+  [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005, REQ-0013, REQ-0014]
 ---
 
 # The daemon and its solutions
@@ -77,6 +78,28 @@ files change at once.
 A change of an imported MSBuild file with an unusual name isn't noticed.
 A rule in it that leaves out only files that don't exist yet isn't
 noticed either.
+
+### Cache
+
+What MSBuild said about a solution that loaded without problems is kept
+in the user's data directory. A new daemon opens the solution from there
+when all of this is as it was:
+
+- the time and size of each project file, each shared file, the result
+  of each restore, each analyzer, and every file that can be imported in
+  the repository or, without one, in the directory of the solution;
+- the installed SDKs, the build of MeowSharp, and the environment
+  variables that MSBuild, .NET, and NuGet read;
+- the files that a build generates, which have to exist.
+
+C# files that were added, removed, or changed since then are taken in as
+if the daemon had run all the time. An import from outside the
+repository isn't noticed.
+
+Each entry has a checksum, and a damaged one is ignored. Entries that
+weren't used for 30 days are deleted, and the oldest ones above 2 GB.
+`MEOWSHARP_CACHE` names another directory, or switches the cache off
+with `off`.
 
 ### Incomplete solutions
 
