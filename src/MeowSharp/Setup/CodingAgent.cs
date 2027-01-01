@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Text.Json;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace MeowSharp.Setup;
@@ -11,8 +11,6 @@ namespace MeowSharp.Setup;
 /// <param name="title">The name for people.</param>
 internal abstract class CodingAgent(string id, string title)
 {
-    protected static readonly JsonDocumentOptions WithComments = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-
     public static IReadOnlyList<CodingAgent> All { get; } = [new ClaudeCode(), new Codex(), new OpenCode()];
 
     public string Id { get; } = id;
@@ -51,9 +49,7 @@ internal abstract class CodingAgent(string id, string title)
             }
 
             var text = await File.ReadAllTextAsync(Settings, cancellationToken).ConfigureAwait(false);
-            return JsonNode.Parse(text, null, WithComments)?["mcpServers"]?[ServerEntry.Name] is { } server
-                ? new ServerEntry([$"{server["command"]}", .. ServerEntry.Strings(server["args"])], ServerEntry.IsSet(server["env"]))
-                : null;
+            return JsonText.Get(text, "mcpServers", ServerEntry.Name) is { } server ? ServerEntry.Read(server) : null;
         }
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
@@ -73,13 +69,10 @@ internal abstract class CodingAgent(string id, string title)
                 .ConfigureAwait(false);
             if (exitCode != 0)
             {
-                return error.Contains(ServerEntry.Name, StringComparison.Ordinal) ? null : throw new IOException($"`codex mcp get` failed: {error.Trim()}");
+                return error.Contains($"No MCP server named '{ServerEntry.Name}'", StringComparison.Ordinal) ? null : throw new IOException($"`codex mcp get` failed: {error.Trim()}");
             }
 
-            var server = JsonNode.Parse(output)?["transport"];
-            return new ServerEntry(
-                [$"{server?["command"]}", .. ServerEntry.Strings(server?["args"])],
-                ServerEntry.IsSet(server?["env"]) || ServerEntry.IsSet(server?["env_vars"]) || ServerEntry.IsSet(server?["cwd"]));
+            return JsonText.Get(output) is { } server ? ServerEntry.Read(server, server["transport"] as JsonObject) : null;
         }
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
@@ -99,33 +92,34 @@ internal abstract class CodingAgent(string id, string title)
         private static string Settings => Path.Combine(Directory("XDG_CONFIG_HOME", ".config"), "opencode");
 
         public override async Task<ServerEntry?> ReadAsync(CancellationToken cancellationToken) =>
-            (await FindAsync(cancellationToken).ConfigureAwait(false))?.Entry;
+            (await FindAsync(cancellationToken).ConfigureAwait(false)).Select(f => f.Entry).OrderBy(e => e.IsInstalled).FirstOrDefault();
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
             Programs.ExpectAsync(Program, ["mcp", "add", "--global", ServerEntry.Name, "--", .. entry.Command], cancellationToken);
 
-        // opencode has no command for this.
+        // opencode has no command for this. It reads both files, so an entry in either one counts.
         public override async Task RemoveAsync(CancellationToken cancellationToken)
         {
-            if (await FindAsync(cancellationToken).ConfigureAwait(false) is var (file, _))
+            foreach (var (file, text, _) in await FindAsync(cancellationToken).ConfigureAwait(false))
             {
-                var text = await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllTextAsync(file, JsonText.Remove(text, Place), cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(file, Encoding.UTF8.GetBytes(JsonText.Remove(text, Place)), cancellationToken).ConfigureAwait(false);
             }
         }
 
-        private static async Task<(string File, ServerEntry Entry)?> FindAsync(CancellationToken cancellationToken)
+        private static async Task<List<(string File, string Text, ServerEntry Entry)>> FindAsync(CancellationToken cancellationToken)
         {
+            var found = new List<(string, string, ServerEntry)>();
             foreach (var file in Files.Select(f => Path.Combine(Settings, f)).Where(File.Exists))
             {
-                var node = JsonNode.Parse(await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false), null, WithComments);
-                if (Place.Aggregate(node, (n, name) => (n as JsonObject)?[name]) is JsonObject server)
+                // Unlike ReadAllText, this keeps a mark at the start.
+                var text = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false));
+                if (JsonText.Get(text, Place) is { } server)
                 {
-                    return (file, new ServerEntry([.. ServerEntry.Strings(server["command"])], server.Any(p => p.Key is not "type" and not "command")));
+                    found.Add((file, text, ServerEntry.Read(server)));
                 }
             }
 
-            return null;
+            return found;
         }
     }
 }

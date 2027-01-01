@@ -118,6 +118,51 @@ public sealed class SetupTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_server_lost_halfway_is_shown()
+    {
+        _sandbox.Write("home/.claude.json", """{"mcpServers":{"meowsharp":{"command":"my-wrapper","timeout":5}}}""");
+        AddAgent("claude", """
+            case "$2" in
+              add) echo "no space" >&2; exit 1 ;;
+              remove) echo '{"mcpServers":{}}' > "$HOME/.claude.json" ;;
+            esac
+            """);
+
+        var outcome = await RunAsync("install", "claude", "--force");
+
+        Assert.Equal(1, outcome.ExitCode);
+        Assert.Contains("no space", outcome.Output, StringComparison.Ordinal);
+        Assert.Contains("""{"command":"my-wrapper","timeout":5}""", outcome.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_server_in_both_files_of_opencode_is_removed_from_both()
+    {
+        await RunAsync("install", "opencode");
+        _sandbox.Write("home/.config/opencode/opencode.json", _sandbox.Read("home/.config/opencode/opencode.jsonc"));
+
+        Assert.Equal(0, (await RunAsync("uninstall", "opencode")).ExitCode);
+
+        Assert.DoesNotContain("meowsharp", _sandbox.Read("home/.config/opencode/opencode.jsonc"), StringComparison.Ordinal);
+        Assert.DoesNotContain("meowsharp", _sandbox.Read("home/.config/opencode/opencode.json"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_names_a_disabled_server_and_settings_it_cannot_read()
+    {
+        await RunAsync("install", "opencode");
+        const string Settings = "home/.config/opencode/opencode.jsonc";
+        _sandbox.Write(Settings, _sandbox.Read(Settings).Replace("\"command\":", "\"enabled\": false, \"command\":", StringComparison.Ordinal));
+        _sandbox.Write("home/.claude.json", """{"mcpServers":{},"mcpServers":{}}""");
+
+        var found = await RunAsync("doctor");
+
+        Assert.Equal(1, found.ExitCode);
+        Assert.Contains("the server is disabled", found.Output, StringComparison.Ordinal);
+        Assert.Contains("aren't valid JSON", found.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Doctor_names_an_old_skill_and_a_server_that_does_not_start()
     {
         await RunAsync("install", "claude");

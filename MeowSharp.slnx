@@ -8,5 +8,6 @@
     <Project Path="tests/MeowSharp.Daemon.Tests/MeowSharp.Daemon.Tests.csproj" />
     <Project Path="tests/MeowSharp.EndToEnd.Tests/MeowSharp.EndToEnd.Tests.csproj" />
     <Project Path="tests/MeowSharp.Skills.Tests/MeowSharp.Skills.Tests.csproj" />
+    <Project Path="tests/MeowSharp.Tests/MeowSharp.Tests.csproj" />
   </Folder>
 </Solution>
