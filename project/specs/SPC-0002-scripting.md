@@ -72,7 +72,8 @@ print with their file and line. An answer holds 30,000 characters.
 
 A compile error comes with the members or overloads that exist. Notes
 name an incomplete load, cut output, and variables that got their value
-before the code changed, except numbers and texts.
+before the code changed, except numbers and texts. A variable that the
+input sets before it reads it isn't named.
 
 ### References
 

@@ -106,7 +106,8 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
             return new RunResponse(RunOutcome.CompileError, errors, []);
         }
 
-        var notes = Notes(tree, snapshot);
+        var (old, renewed) = FindOldValues(model, snapshot.Version);
+        var notes = Notes(old, snapshot);
         var root = await tree.GetRootAsync(cancellationToken).ConfigureAwait(false);
         var guarded = compilation.ReplaceSyntaxTree(
             tree, tree.WithRootAndOptions(new GuardRewriter(model).Visit(root), ParseOptions));
@@ -130,7 +131,7 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
             await run.WaitAsync(timeout + Grace, cancellationToken).ConfigureAwait(false);
             _state = state;
             _last = guarded;
-            Remember(guarded, snapshot.Version);
+            Remember(guarded, renewed, snapshot.Version);
         }
         catch (Exception) when (!run.IsCompleted)
         {
@@ -202,8 +203,13 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
         root is CompilationUnitSyntax { Members: [.., GlobalStatementSyntax { Statement: ExpressionStatementSyntax { SemicolonToken.IsMissing: true } last }] }
         && model.GetTypeInfo(last.Expression).Type is not { SpecialType: SpecialType.System_Void };
 
-    private void Remember(CSharpCompilation compilation, int version)
+    private void Remember(CSharpCompilation compilation, IEnumerable<string> renewed, int version)
     {
+        foreach (var name in renewed)
+        {
+            _names[name] = version;
+        }
+
         foreach (var field in compilation.ScriptClass!.GetMembers().OfType<IFieldSymbol>().Where(f => f.CanBeReferencedByName && CanDescribeCode(f.Type)))
         {
             _names[field.Name] = version;
@@ -213,13 +219,42 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
     // Numbers and texts would be named after every edit, and hardly ever matter.
     private static bool CanDescribeCode(ITypeSymbol type) => type.SpecialType == SpecialType.None && type.TypeKind != TypeKind.Enum;
 
-    private List<string> Notes(SyntaxTree tree, SolutionSnapshot snapshot)
+    /// <summary>Finds the variables with a value from older code that an input can read, and those that it sets anew.</summary>
+    private (List<string> Old, HashSet<string> Renewed) FindOldValues(SemanticModel model, int current)
     {
-        var old = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
-            .Select(n => n.Identifier.ValueText)
-            .Where(n => _names.TryGetValue(n, out var version) && version != snapshot.Version)
-            .Distinct()
-            .ToList();
+        var (old, renewed) = (new List<string>(), new HashSet<string>(StringComparer.Ordinal));
+        foreach (var statement in model.SyntaxTree.GetCompilationUnitRoot().Members)
+        {
+            // Only an assignment that always runs is certain. Its right side still reads the old value.
+            var target = statement is GlobalStatementSyntax
+            {
+                Statement: ExpressionStatementSyntax
+                {
+                    Expression: AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Left: IdentifierNameSyntax name },
+                },
+            } ? name : null;
+            var read = statement.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .Where(n => n != target && IsOld(n) && !renewed.Contains(n.Identifier.ValueText))
+                .Select(n => n.Identifier.ValueText)
+                .ToList();
+            old.AddRange(read);
+            if (target is not null && read.Count == 0 && IsOld(target))
+            {
+                renewed.Add(target.Identifier.ValueText);
+            }
+        }
+
+        return ([.. old.Distinct()], renewed);
+
+        // A parameter or a new variable can have the same name as an older one.
+        bool IsOld(IdentifierNameSyntax name) =>
+            _names.TryGetValue(name.Identifier.ValueText, out var version) && version != current
+            && model.GetSymbolInfo(name).Symbol is IFieldSymbol { ContainingType: { IsScriptClass: true } owner }
+            && !SymbolEqualityComparer.Default.Equals(owner, model.Compilation.ScriptClass);
+    }
+
+    private List<string> Notes(List<string> old, SolutionSnapshot snapshot)
+    {
         List<string> notes = [.. snapshot.Problems.Where(p => !_told.Contains(p)).Select(p => $"INCOMPLETE: {p}")];
         if (snapshot.Problems.Where(_told.Contains).ToList() is [var first, .. var others])
         {

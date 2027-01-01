@@ -62,6 +62,24 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public async Task Only_values_that_can_be_from_old_code_are_announced()
+    {
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        await sandbox.RunCodeAsync("var a = Solution; var b = Solution; var c = Solution; var d = Solution;");
+        sandbox.Write("App/First.cs", "class Renamed;");
+
+        // `a` is set before it is read, and the others only share their name.
+        Assert.Empty((await sandbox.RunCodeAsync("a = Solution; var b = a; new[] { 1 }.Select(c => c + 1).Count()")).Error);
+        Assert.Empty((await sandbox.RunCodeAsync("a.Id")).Error);
+
+        Assert.StartsWith("OLD CODE: the code has changed since c got", (await sandbox.RunCodeAsync("if (c is null) c = Solution; var e = 1;")).Error, StringComparison.Ordinal);
+        Assert.StartsWith("OLD CODE: the code has changed since c got", (await sandbox.RunCodeAsync("c = c.WithProjectFilePath(c.ProjectIds[0], null);")).Error, StringComparison.Ordinal);
+        Assert.StartsWith("OLD CODE: the code has changed since d got", (await sandbox.RunCodeAsync("Console.WriteLine(d.Id); d = Solution;")).Error, StringComparison.Ordinal);
+        Assert.StartsWith("OLD CODE: the code has changed since c got", (await sandbox.RunCodeAsync("c.Id")).Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Cut_output_and_values_from_old_code_are_announced()
     {
         await using var sandbox = new Sandbox();
