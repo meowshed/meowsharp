@@ -5,6 +5,65 @@ question, write the rule as a script.
 
 The examples run in this order against a small shop.
 
+## Before you trust an analysis
+
+An analysis that finds nothing may be right or broken, and both look the
+same.
+
+- **Look at the rules the project has.** A rule that an analyzer already
+  checks needs no script. `.editorconfig` names them, and
+  `DiagnosticsAsync` runs them.
+- **Plant a defect.** `AddFile` puts a file with the defect into a
+  changed solution. Nothing is written. Add a correct twin too: the
+  analysis has to find the one and leave the other.
+- **Write the analysis as a function of a solution.** It then runs on
+  the planted solution and on the real one, and again after an edit,
+  without sending it twice.
+- **Count, then print.** Show the number and the first few. A list of
+  thousands is cut, and nobody reads it.
+- **Read some of the findings in the code**, and say how many you read.
+- **Say what the analysis can't see**, such as reflection or what the
+  framework calls.
+
+This rule finds code that blocks on a task. The planted file shows that
+it works, so the empty answer for the shop means something.
+
+```csharp
+async Task<List<string>> FindBlocking(Solution solution)
+{
+    var found = new List<string>();
+    foreach (var document in solution.Projects.SelectMany(p => p.Documents))
+    {
+        var model = await document.GetSemanticModelAsync(Cancellation);
+        var root = await document.GetSyntaxRootAsync(Cancellation);
+        foreach (var access in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+        {
+            if (model.GetSymbolInfo(access).Symbol is IPropertySymbol { Name: "Result", ContainingType: { Name: "Task" } })
+            {
+                found.Add($"{document.Name}: {access}");
+            }
+        }
+    }
+
+    return found;
+}
+
+var planted = AddFile("Planted.cs", """
+    class Planted
+    {
+        int Bad(Task<int> task) => task.Result;
+        async Task<int> Good(Task<int> task) => await task;
+    }
+    """);
+Console.WriteLine($"planted: {string.Join(", ", await FindBlocking(planted))}");
+Console.WriteLine($"shop: {(await FindBlocking(Solution)).Count}");
+```
+
+```text
+planted: Planted.cs: task.Result
+shop: 0
+```
+
 ## Errors and warnings of the build
 
 They come with the settings and the analyzers of each project.

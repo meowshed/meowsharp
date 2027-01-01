@@ -123,6 +123,8 @@ await ApplyAsync(changed)
 - **`NEW SESSION`** means that the daemon was started again. Declare
   your variables and functions again.
 - **Long answers are cut.** Count first, then select.
+- **An analysis that finds nothing proves nothing** until it has found a
+  defect that you planted. [How](references/analysis.md).
 - **Order.** Roslyn returns references and documents in any order. Sort
   what you compare or show.
 - **Refused writes.** When `ApplyAsync` says that a file changed,
