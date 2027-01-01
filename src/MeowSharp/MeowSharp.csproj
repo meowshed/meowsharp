@@ -9,4 +9,8 @@
     <ProjectReference Include="../MeowSharp.Daemon/MeowSharp.Daemon.csproj" />
     <ProjectReference Include="../MeowSharp.Protocol/MeowSharp.Protocol.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- `install` copies the skill from here. -->
+    <Content Include="../../skills/**" LinkBase="skills" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

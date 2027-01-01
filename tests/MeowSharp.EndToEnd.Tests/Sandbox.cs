@@ -13,7 +13,6 @@ internal sealed record Outcome(int ExitCode, string Output, string Error);
 /// <summary>A project in a temporary directory, with a daemon that no other test uses.</summary>
 internal sealed partial class Sandbox : IAsyncDisposable
 {
-    private readonly string _channel = $"test-{Guid.NewGuid():N}"[..20];
     private readonly int _idleSeconds;
 
     public Sandbox(int idleSeconds = 60)
@@ -37,6 +36,9 @@ internal sealed partial class Sandbox : IAsyncDisposable
 
     public string Root { get; }
 
+    /// <summary>The name of the daemon of this test.</summary>
+    public string Channel { get; } = $"test-{Guid.NewGuid():N}"[..20];
+
     /// <summary>Where the daemon keeps results, or `off`.</summary>
     public string CacheDirectory { get; init; } = Directory.CreateTempSubdirectory("meowsharp-cache-").FullName;
 
@@ -58,7 +60,7 @@ internal sealed partial class Sandbox : IAsyncDisposable
             WorkingDirectory = Path.Combine(Root, "App"),
             EnvironmentVariables = new Dictionary<string, string?>
             {
-                ["MEOWSHARP_CHANNEL"] = _channel,
+                ["MEOWSHARP_CHANNEL"] = Channel,
                 ["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}",
                 ["MEOWSHARP_CACHE"] = CacheDirectory,
             },
@@ -86,7 +88,7 @@ internal sealed partial class Sandbox : IAsyncDisposable
         Assert.True(outcome.ExitCode == 0, $"{program} {string.Join(' ', arguments)}: {outcome}");
     }
 
-    public Process Start(string program, params string[] arguments)
+    public Process Start(string program, string[] arguments, Action<ProcessStartInfo>? prepare = null)
     {
         var start = new ProcessStartInfo(program, arguments)
         {
@@ -95,9 +97,10 @@ internal sealed partial class Sandbox : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        start.Environment["MEOWSHARP_CHANNEL"] = _channel;
+        start.Environment["MEOWSHARP_CHANNEL"] = Channel;
         start.Environment["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}";
         start.Environment["MEOWSHARP_CACHE"] = CacheDirectory;
+        prepare?.Invoke(start);
         return Process.Start(start)!;
     }
 
@@ -129,9 +132,10 @@ internal sealed partial class Sandbox : IAsyncDisposable
     [GeneratedRegex(@"^daemon (\d+),", RegexOptions.Multiline)]
     private static partial Regex DaemonLine();
 
-    public async Task<Outcome> RunAsync(string program, string[] arguments, string input = "")
+    public async Task<Outcome> RunAsync(
+        string program, string[] arguments, string input = "", Action<ProcessStartInfo>? prepare = null)
     {
-        using var process = Start(program, arguments);
+        using var process = Start(program, arguments, prepare);
         await process.StandardInput.WriteAsync(input);
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);

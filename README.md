@@ -13,6 +13,24 @@ solution, reports the diagnostics of a build, and writes changes safely.
 Read the [vision](project/vision.md) for where it is going, and
 [CONTRIBUTING.md](CONTRIBUTING.md) to take part.
 
+## Set up
+
+MeowSharp has no release yet, so build it from source with the .NET SDK
+of version 11:
+
+```sh
+dotnet publish src/MeowSharp -c Release -o ~/.local/share/meowsharp-app
+dotnet ~/.local/share/meowsharp-app/meowsharp.dll install
+```
+
+`install` connects the MCP server and the skill to Claude Code, Codex,
+and opencode, whichever it finds. Name an agent to connect only that
+one. `uninstall` removes what it added, and `doctor` finds out why
+something doesn't work. None of them touches what you changed yourself,
+unless you add `--force`.
+
+## Use
+
 After edits with any tool, `meowsharp check` shows the errors and
 warnings that are new since `meowsharp check --start`, and nothing when
 there are none. A hook of a coding agent can run it after each edit. For
