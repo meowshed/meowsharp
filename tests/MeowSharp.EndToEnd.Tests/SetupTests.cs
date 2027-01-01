@@ -20,6 +20,8 @@ public sealed class SetupTests : IAsyncDisposable
 
     public SetupTests()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The agents of these tests are shell scripts.");
+
         // Each does to its settings what the real agent does. None of the arguments needs quoting in JSON.
         AddAgent("claude", """
             case "$2" in

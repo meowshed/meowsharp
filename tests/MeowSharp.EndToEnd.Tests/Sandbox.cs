@@ -122,6 +122,13 @@ internal sealed partial class Sandbox : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await MeowSharpAsync("stop");
+
+        // Windows doesn't delete the objects of Git, which are read-only.
+        foreach (var file in Directory.EnumerateFiles(Root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
         Directory.Delete(Root, recursive: true);
         if (Directory.Exists(CacheDirectory))
         {

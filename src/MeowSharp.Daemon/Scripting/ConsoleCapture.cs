@@ -10,9 +10,8 @@ internal sealed class ConsoleCapture : TextWriter
 {
     private static readonly AsyncLocal<TextWriter?> Current = new();
 
-    private ConsoleCapture()
-    {
-    }
+    // An answer has the same text on every system.
+    private ConsoleCapture() => NewLine = "\n";
 
     public override Encoding Encoding => Encoding.UTF8;
 

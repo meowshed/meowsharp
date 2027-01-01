@@ -31,20 +31,20 @@ internal static class CompileErrors
         foreach (var error in errors.Take(MaxErrors))
         {
             var line = error.Location.GetLineSpan().StartLinePosition.Line;
-            text.AppendLine(null, $"line {line + 1}: {error.Id}: {error.GetMessage(null)}");
+            text.Append(null, $"line {line + 1}: {error.Id}: {error.GetMessage(null)}\n");
             if (error.Location.IsInSource)
             {
-                text.AppendLine(null, $"    {lines[line].ToString().Trim()}");
+                text.Append(null, $"    {lines[line].ToString().Trim()}\n");
                 foreach (var suggestion in Suggest(model, error))
                 {
-                    text.AppendLine(null, $"  has: {suggestion}");
+                    text.Append(null, $"  has: {suggestion}\n");
                 }
             }
         }
 
         if (errors.Count > MaxErrors)
         {
-            text.AppendLine(null, $"and {errors.Count - MaxErrors} more error(s)");
+            text.Append(null, $"and {errors.Count - MaxErrors} more error(s)\n");
         }
 
         return text.ToString();
