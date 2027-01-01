@@ -67,11 +67,12 @@ internal static class DiskCache
         }
     }
 
-    public static void Write<T>(string key, T value)
+    /// <returns>Whether the entry was written.</returns>
+    public static bool Write<T>(string key, T value)
     {
         if (Home is null)
         {
-            return;
+            return false;
         }
 
         using var packed = new MemoryStream();
@@ -89,9 +90,11 @@ internal static class DiskCache
             var temporary = Path.Combine(Home, $"{Guid.NewGuid():N}.tmp");
             File.WriteAllBytes(temporary, [.. SHA256.HashData(body), .. body]);
             File.Move(temporary, PathOf(key), overwrite: true);
+            return true;
         }
         catch (Exception e) when (IsHarmless(e))
         {
+            return false;
         }
     }
 

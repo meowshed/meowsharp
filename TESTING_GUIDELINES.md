@@ -12,9 +12,16 @@ neither.
 | Kind           | Use it for                                                         | Location                          |
 | -------------- | ------------------------------------------------------------------ | --------------------------------- |
 | Script test    | Anything a script can show: queries, edits, previews, and errors   | `tests/MeowSharp.<Part>.Tests/`   |
-| Unit test      | Parsing, protocol encoding, and error paths that no script reaches | `tests/MeowSharp.<Part>.Tests/`   |
+| Unit test      | Rules with many cases, and failures that no script can cause       | `tests/MeowSharp.<Part>.Tests/`   |
 | End-to-end     | A real daemon process with the real command line and an MCP client | `tests/MeowSharp.EndToEnd.Tests/` |
 | Skill examples | Every example script in `skills/`                                  | `tests/MeowSharp.Skills.Tests/`   |
+
+A unit test is right when a rule has more cases than are worth a daemon
+each, such as the forms of a declaration, or when the failure needs a
+hand inside, such as a disk that fills up between two files. It calls
+the class that owns the rule with a real Roslyn solution from
+`TestCode`, which takes milliseconds. At least one script test or
+end-to-end test still has to show that the rule is in use.
 
 Keep fixture solutions small and hand-written under `tests/fixtures/`. A
 test that changes code works on a copy in a temporary directory.

@@ -105,9 +105,10 @@ internal sealed class LineDiff
     // The format counts from one, and names the line before when there is none.
     private static int First(int index, int count) => count == 0 ? index : index + 1;
 
-    // The text after the last line break is a line only when there is something in it.
+    // The text after the last line break is a line only when there is something in it. It then differs from the same line
+    // with a line break, and a diff says so in this way.
     private static string[] Lines(SourceText? text) =>
-        text is null ? [] : [.. text.Lines.Where(l => l.Start < text.Length).Select(l => l.ToString())];
+        text is null ? [] : [.. text.Lines.Where(l => l.Start < text.Length).Select(l => l.End == l.EndIncludingLineBreak ? $"{l}\n\\ No newline at end of file" : l.ToString())];
 
     private void Match(int old, int @new) => (_newOf[old], _oldOf[@new]) = (@new, old);
 

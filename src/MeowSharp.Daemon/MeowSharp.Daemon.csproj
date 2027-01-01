@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="MeowSharp.Daemon.Tests" />
     <InternalsVisibleTo Include="MeowSharp.EndToEnd.Tests" />
   </ItemGroup>
   <ItemGroup>

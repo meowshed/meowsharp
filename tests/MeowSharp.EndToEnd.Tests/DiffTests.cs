@@ -20,7 +20,9 @@ public sealed class DiffTests : ChangeTestBase
             +++ App/First.cs
             @@ -1,1 +1,1 @@
             -class First;
+            \ No newline at end of file
             +class First : Missing;
+            \ No newline at end of file
 
             """.Replace("App/", "", StringComparison.Ordinal),
             answer.ReplaceLineEndings("\n"));
@@ -58,7 +60,7 @@ public sealed class DiffTests : ChangeTestBase
         var answer = await RunAsync(sandbox, "await DiffAsync(before, Solution)");
 
         Assert.StartsWith("2 file(s) differ. Diagnostics: 2 new, 0 gone.", answer, StringComparison.Ordinal);
-        Assert.Contains("-class First;\n+class First : Second;", answer, StringComparison.Ordinal);
+        Assert.Contains("-class First;\n\\ No newline at end of file\n+class First : Second;", answer, StringComparison.Ordinal);
         Assert.Contains("--- /dev/null\n+++ Third.cs", answer, StringComparison.Ordinal);
     }
 }
