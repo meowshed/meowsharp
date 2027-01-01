@@ -105,3 +105,14 @@ finds, and after edits it MUST equal an index made from nothing.
 
 The call graph MUST follow interfaces, overrides, and lambdas, MUST tell
 steps that are only possible, and MUST name what it didn't follow.
+
+## REQ-0022
+
+- class: functional
+- status: proposed
+- revised: 2027-01-01
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/McpTests.cs]
+
+An input that didn't compile MUST be correctable without sending all of
+it again. An input that may have run MUST NOT be repeated this way.

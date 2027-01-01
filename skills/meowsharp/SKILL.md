@@ -102,6 +102,9 @@ await ApplyAsync(changed)
 - **Session.** Variables, functions, and types stay for the next call.
   When an input fails, none of its variables stay, but files it wrote
   do.
+- **A long input that doesn't compile** isn't sent again. Pass the wrong
+  piece as `replace` and the right one as `code`. Nothing of the input
+  ran before.
 - **Value.** Only an expression at the end without a semicolon is
   printed. Print more with `Console.WriteLine`.
 - **`Solution` is a snapshot** of the disk at the start of the call. It

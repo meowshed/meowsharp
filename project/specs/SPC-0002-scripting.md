@@ -14,6 +14,7 @@ states:
     REQ-0012,
     REQ-0019,
     REQ-0020,
+    REQ-0022,
   ]
 ---
 
@@ -48,6 +49,11 @@ Each input continues the compilation of the one before it. All of them
 load into one collectible context, so closing the session frees them.
 Inputs of one session run one at a time, and sessions run in parallel.
 An input that fails adds no names, but its effects stay.
+
+After a compile error, the next call of the MCP tool can give `replace`,
+a text that the failed input has exactly once. The server puts `code` in
+its place and runs the result. Any other input ran at least in part, so
+it can't be corrected this way.
 
 C# reads `await (task)` in a block of a script as a call of a method
 `await`. It waits for the task here, as it does outside of a block.

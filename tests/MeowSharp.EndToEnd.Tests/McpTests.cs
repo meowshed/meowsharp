@@ -60,10 +60,29 @@ public sealed class McpTests
         Assert.StartsWith("3", Text(next), StringComparison.Ordinal);
     }
 
-    private static async Task<CallToolResult> CallAsync(McpClient client, string code) =>
+    [Fact]
+    public async Task An_input_that_does_not_compile_is_corrected_with_the_wrong_piece_only()
+    {
+        await using var sandbox = new Sandbox();
+        await using var client = await sandbox.McpAsync();
+        const string Ran = """File.AppendAllText(Path.Combine(Root, "ran.txt"), "x");""";
+
+        Assert.Contains("CS0103", Text(await CallAsync(client, $"{Ran} var n = misssing; var m = alsoMissing; n + m")), StringComparison.Ordinal);
+        Assert.Contains("is 0 times", Text(await CallAsync(client, "1", "other")), StringComparison.Ordinal);
+        Assert.Contains("is 2 times", Text(await CallAsync(client, "1", "var ")), StringComparison.Ordinal);
+        Assert.Contains("alsoMissing", Text(await CallAsync(client, "40", "misssing")), StringComparison.Ordinal);
+        Assert.StartsWith("42", Text(await CallAsync(client, "2", "alsoMissing")), StringComparison.Ordinal);
+        var again = await CallAsync(client, "3", "40");
+
+        Assert.True(again.IsError);
+        Assert.Contains("nothing to correct", Text(again), StringComparison.Ordinal);
+        Assert.Equal("x", sandbox.Read("App/ran.txt"));
+    }
+
+    private static async Task<CallToolResult> CallAsync(McpClient client, string code, string? replace = null) =>
         await client.CallToolAsync(
             "csharp",
-            new Dictionary<string, object?> { ["code"] = code },
+            new Dictionary<string, object?> { ["code"] = code, ["replace"] = replace },
             cancellationToken: TestContext.Current.CancellationToken);
 
     private static string Text(CallToolResult result) => ((TextContentBlock)result.Content[0]).Text;
