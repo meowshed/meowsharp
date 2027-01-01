@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Diagnostics;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -32,9 +31,7 @@ public sealed class McpTests
         await using var sandbox = new Sandbox();
         await using var client = await sandbox.McpAsync();
         await CallAsync(client, "var n = 1;");
-        using var daemon = Process.GetProcessById(Sandbox.DaemonOf(await sandbox.StatusAsync()));
-        await sandbox.MeowSharpAsync("stop");
-        await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
+        await sandbox.EndDaemonAsync();
 
         var answer = await CallAsync(client, "2");
         var next = await CallAsync(client, "3");

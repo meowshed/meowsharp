@@ -96,6 +96,13 @@ C# files that were added, removed, or changed since then are taken in as
 if the daemon had run all the time. An import from outside the
 repository isn't noticed.
 
+The diagnostics of each project are kept too, under a name made from the
+content of its files, its settings, its references and analyzers, and
+the same of every project it depends on. They aren't kept when an
+analyzer failed, or when a reference or an analyzer changed after the
+daemon started. A diagnostic from the cache has its final message and no
+format, and one in generated code has no syntax tree.
+
 Each entry has a checksum, and a damaged one is ignored. Entries that
 weren't used for 30 days are deleted, and the oldest ones above 2 GB.
 `MEOWSHARP_CACHE` names another directory, or switches the cache off
