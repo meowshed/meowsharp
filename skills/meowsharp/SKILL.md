@@ -119,6 +119,8 @@ await ApplyAsync(changed)
   that finds nothing proves nothing. Run `dotnet restore` first.
 - **`await (`** inside a block is read as a call of a method `await`.
   Await the inner task into a variable first.
+- **`NEW SESSION`** means that the daemon was started again. Declare
+  your variables and functions again.
 - **Long answers are cut.** Count first, then select.
 - **Order.** Roslyn returns references and documents in any order. Sort
   what you compare or show.

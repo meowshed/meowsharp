@@ -2,8 +2,8 @@
 id: SPC-0001
 artifact: spec
 status: live
-revised: 2026-12-31
-states: [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005]
+revised: 2027-01-01
+states: [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005, REQ-0013]
 ---
 
 # The daemon and its solutions
@@ -46,6 +46,12 @@ started it.
 A connection carries requests one after another, each a line of JSON,
 and stays open as long as the client wants. Closing it cancels the
 running request.
+
+The MCP server keeps one connection. When the daemon has ended and a
+request can't be written any more, the server starts a new daemon, sends
+the request once more, and adds the note `NEW SESSION`. When the request
+was written but no answer came, the code may have run. It isn't sent
+again, and the error says so.
 
 ### Loading
 
