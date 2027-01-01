@@ -65,9 +65,13 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     /// <summary>The declaration of a name, or a file, under a comment with its place.</summary>
     public async Task<string> SourceAsync(string name)
     {
-        var parts = await FindPartsAsync(name).ConfigureAwait(false);
-        return string.Join("\n\n", parts.Select(p =>
-            $"// {Path.GetRelativePath(root, p.File)}:{p.Text.Lines.GetLinePosition(FirstVisible(p)).Line + 1}\n{Code(p).Trim('\n')}"));
+        var parts = (await FindPartsAsync(name).ConfigureAwait(false)).ToLookup(p => IsGenerated(p.File));
+        var shown = parts[parts[false].Any() ? false : true].Select(p =>
+            $"// {Path.GetRelativePath(root, p.File)}:{p.Text.Lines.GetLinePosition(FirstVisible(p)).Line + 1}\n{Code(p).Trim('\n')}");
+        var rest = parts[false].Any() && parts[true].Any()
+            ? [$"// Generated parts aren't shown: {string.Join(", ", parts[true].Select(p => Path.GetFileName(p.File)).Distinct())}"]
+            : Array.Empty<string>();
+        return string.Join("\n\n", shown.Concat(rest));
     }
 
     /// <summary>The solution with a text replaced inside the declaration of a name, or inside a file.</summary>
@@ -122,6 +126,11 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
             solution,
             (s, p) => s.AddDocument(DocumentId.CreateNewId(p.Id), Path.GetFileName(path), SourceText.From(text), folders, path));
     }
+
+    // What a source generator writes has no document with its path in the solution.
+    private bool IsGenerated(string file) =>
+        solution.GetDocumentIdsWithFilePath(file).IsEmpty || SourceFiles.IsBuildOutput(file)
+        || file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase);
 
     private static string ShortName(ISymbol symbol) => symbol.ToDisplayString(WithoutNamespace);
 

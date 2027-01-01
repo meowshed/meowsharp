@@ -49,6 +49,9 @@ load into one collectible context, so closing the session frees them.
 Inputs of one session run one at a time, and sessions run in parallel.
 An input that fails adds no names, but its effects stay.
 
+C# reads `await (task)` in a block of a script as a call of a method
+`await`. It waits for the task here, as it does outside of a block.
+
 `Solution` is the code on disk when the input begins. While the input
 runs, only `ApplyAsync` renews it.
 
