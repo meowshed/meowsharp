@@ -76,6 +76,10 @@ diagnostic once. It differs from a build in these cases:
   analyzers that don't load follow the answer as notes.
 - `RunAnalyzersDuringBuild` isn't read.
 
+What a project reports is kept while its code, its settings, its
+analyzers, and all that it depends on stay the same. After an edit, only
+the changed projects and those that depend on them are checked again.
+
 Analyzers from the solution's own directory or build output are loaded
 from memory, anew at each load of the solution, and a new build of one
 causes a load. A note says when one isn't built or is older than its

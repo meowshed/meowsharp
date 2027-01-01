@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -12,9 +13,13 @@ namespace MeowSharp.Daemon;
 /// <remarks>
 /// The compiler, the analyzers, and the source generators run with the settings of each project. A build stops at the
 /// first kind of error it meets, and this doesn't, so code with errors can show more here.
+/// What a project reports is kept as long as Roslyn keeps its compilation, which it does until the project or something
+/// it depends on changes.
 /// </remarks>
 internal static class BuildDiagnostics
 {
+    private static readonly ConditionalWeakTable<Compilation, Known> Results = [];
+
     /// <summary>The diagnostics of the projects, ordered by place, each once however many projects report it.</summary>
     public static async Task<ImmutableArray<Diagnostic>> GetAsync(
         IEnumerable<Project> projects, DiagnosticSeverity minimum, CancellationToken cancellationToken)
@@ -59,6 +64,20 @@ internal static class BuildDiagnostics
             return [];
         }
 
+        // The compilation stands for the code, the references, and the compiler's settings of the project.
+        if (Results.TryGetValue(compilation, out var known) && known.IsFor(project))
+        {
+            return known.Diagnostics;
+        }
+
+        var found = await FindAsync(project, compilation, cancellationToken).ConfigureAwait(false);
+        Results.AddOrUpdate(compilation, new Known(project.AnalyzerOptions, project.AnalyzerReferences, found));
+        return found;
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> FindAsync(
+        Project project, CSharpCompilation compilation, CancellationToken cancellationToken)
+    {
         var analyzers = project.AnalyzerReferences.SelectMany(r => r.GetAnalyzers(project.Language)).ToImmutableArray();
 
         // Without a handler for exceptions, a crash of an analyzer becomes the warning AD0001, as in a build.
@@ -67,7 +86,7 @@ internal static class BuildDiagnostics
             : await compilation
                 .WithAnalyzers(analyzers, new CompilationWithAnalyzersOptions(project.AnalyzerOptions, null, true, false))
                 .GetAllDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
-        return diagnostics.Concat(await FromGeneratorsAsync(project, compilation, cancellationToken).ConfigureAwait(false));
+        return [.. diagnostics, .. await FromGeneratorsAsync(project, compilation, cancellationToken).ConfigureAwait(false)];
     }
 
     // Roslyn's workspace keeps the code of the generators but not what they report, so they run once more for it.
@@ -98,5 +117,14 @@ internal static class BuildDiagnostics
             .RunGenerators(compilation.RemoveSyntaxTrees(trees), cancellationToken)
             .GetRunResult()
             .Diagnostics;
+    }
+
+    /// <summary>What one compilation reported, and the rest of what that depended on.</summary>
+    private sealed record Known(
+        AnalyzerOptions Options, IReadOnlyList<AnalyzerReference> Analyzers, ImmutableArray<Diagnostic> Diagnostics)
+    {
+        // Roslyn replaces the options when an additional file or an .editorconfig changes.
+        public bool IsFor(Project project) =>
+            ReferenceEquals(Options, project.AnalyzerOptions) && Analyzers.SequenceEqual(project.AnalyzerReferences);
     }
 }
