@@ -22,7 +22,7 @@ public sealed class SessionMemoryTests
         var types = new List<WeakReference>();
         AppDomain.CurrentDomain.SetData(Slot, types);
         using var workspace = new AdhocWorkspace();
-        var snapshot = new SolutionSnapshot(workspace.CurrentSolution, Loads: 1, Version: 1, [], []);
+        var snapshot = new SolutionSnapshot(workspace.CurrentSolution, Loads: 1, Version: 1, [], [], new HashSet<string>());
         for (var i = 0; i < Sessions; i++)
         {
             await UseAsync(snapshot);

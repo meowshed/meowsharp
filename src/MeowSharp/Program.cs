@@ -164,4 +164,9 @@ static void Print(StatusResponse status)
     {
         Console.WriteLine($"INCOMPLETE: {problem}");
     }
+
+    if (status.NotBuilt is { } note)
+    {
+        Console.WriteLine(note);
+    }
 }

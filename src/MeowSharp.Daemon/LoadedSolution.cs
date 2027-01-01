@@ -17,8 +17,22 @@ namespace MeowSharp.Daemon;
 /// <param name="Version">A number that grows whenever the code has changed.</param>
 /// <param name="Problems">Why answers can be incomplete.</param>
 /// <param name="BuildMessages">What a build would also report, but not about a source file.</param>
+/// <param name="NotBuilt">The files of the projects that a build of the solution leaves out.</param>
 internal sealed record SolutionSnapshot(
-    Solution Solution, int Loads, int Version, IReadOnlyList<string> Problems, IEnumerable<string> BuildMessages);
+    Solution Solution,
+    int Loads,
+    int Version,
+    IReadOnlyList<string> Problems,
+    IEnumerable<string> BuildMessages,
+    IReadOnlySet<string> NotBuilt)
+{
+    /// <summary>A sentence about the projects that a build leaves out, or null when there are none.</summary>
+    public string? NotBuiltNote => NotBuilt.Count == 0
+        ? null
+        : "NOT BUILT: the solution leaves these projects out of its build: "
+            + string.Join(", ", NotBuilt.Select(f => Path.GetFileNameWithoutExtension(f)).Order(StringComparer.Ordinal))
+            + ". DiagnosticsAsync() leaves them out too, and a search can miss code in them.";
+}
 
 /// <summary>One solution, kept in memory and brought up to date with the disk on request.</summary>
 /// <remarks>
@@ -53,7 +67,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 _version++;
             }
 
-            return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems, [.. _state.BuildMessages]);
+            return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems, [.. _state.BuildMessages], _state.NotBuilt);
         }
         finally
         {
@@ -86,7 +100,8 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 await workspace.OpenSolutionAsync(Path, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
-            var state = new State(Path, workspace, started, problems);
+            var notBuilt = await SolutionBuild.FindExcludedAsync(Path, cancellationToken).ConfigureAwait(false);
+            var state = new State(Path, workspace, started, problems, notBuilt);
             log.Write($"Loaded {Path} in {watch.ElapsedMilliseconds} ms, {state.Problems.Count} problem(s).");
             return state;
         }
@@ -107,8 +122,9 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         private readonly string[] _directories;
         private readonly ConcurrentQueue<string> _messages = [];
 
-        public State(string path, MSBuildWorkspace workspace, DateTime started, IEnumerable<string> failures)
+        public State(string path, MSBuildWorkspace workspace, DateTime started, IEnumerable<string> failures, IReadOnlySet<string> notBuilt)
         {
+            NotBuilt = notBuilt;
             _workspace = workspace;
             Solution = new LocalAnalyzers().Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
@@ -135,7 +151,10 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
             // Roslyn reads a text when something asks for it, which can be after the next change. The snapshot would
             // then show the future, so no text counts as read, and the first request reads them all.
             _texts = Solution.Projects.SelectMany(p => p.TextDocuments()).Select(d => d.FilePath).OfType<string>().Distinct()
-                .ToDictionary(f => f, _ => new FileStamp(default, -1)); var restore = Solution.Projects
+                .ToDictionary(f => f, _ => new FileStamp(default, -1));
+
+            var built = Solution.Projects.Where(p => p.FilePath is null || !notBuilt.Contains(p.FilePath)).ToList();
+            var restore = built
                 .SelectMany(p => PossibleAssetsFiles(p).Where(File.Exists).Take(1).SelectMany(f => RestoreMessage.Read(p.Name, f)))
                 .ToList();
             foreach (var message in restore)
@@ -145,13 +164,22 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
             // MSBuildWorkspace calls the warnings of a restore failures too, but they leave nothing out.
             var warnings = restore.Where(m => m is { IsWarning: true, Text.Length: > 0 }).Select(m => m.Text!).ToList();
-            failures = failures.Where(f => !warnings.Any(w => f.EndsWith(w, StringComparison.Ordinal)));
-            Problems = [.. failures.Concat(Solution.Projects.SelectMany(FindProblems)).Distinct()];
+            failures = failures.Where(f =>
+                !warnings.Any(w => f.EndsWith(w, StringComparison.Ordinal))
+                && !notBuilt.Any(p => f.Contains(p, StringComparison.Ordinal))
+                && !IsAboutRepeatedFile(f));
+            var problems = built.SelectMany(p => FindProblems(p).Select(text => (p.Name, Text: text)))
+                .GroupBy(p => p.Text, p => p.Name)
+                .Select(g => g.ToList() is [var only] ? $"{only}: {g.Key}" : $"{g.Count()} projects: {g.Key} They are {string.Join(", ", g)}.");
+            Problems = [.. failures.Concat(problems).Distinct()];
         }
 
         public Solution Solution { get; private set; }
 
         public IReadOnlyList<string> Problems { get; }
+
+        /// <summary>The files of the projects that a build of the solution leaves out.</summary>
+        public IReadOnlySet<string> NotBuilt { get; }
 
         /// <summary>What a build would also report, but not about a source file.</summary>
         public IEnumerable<string> BuildMessages => _messages.Distinct();
@@ -211,19 +239,26 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
                 f => FileStamp.Of(f) is var stamp && stamp.Modified >= started ? new FileStamp(stamp.Modified, -1) : stamp);
 
 
+        // An additional file that a project lists twice is loaded, so no code is missing. The message names the project
+        // and the file. Its words depend on the language of the system.
+        private bool IsAboutRepeatedFile(string failure) => Solution.Projects
+            .Where(p => failure.Contains($"'{p.FilePath}'", StringComparison.Ordinal))
+            .SelectMany(p => p.AdditionalDocuments)
+            .Any(d => failure.Contains($"'{d.FilePath}'", StringComparison.Ordinal));
+
         private static IEnumerable<string> FindProblems(Project project)
         {
             if (project.Language != LanguageNames.CSharp)
             {
-                yield return $"{project.Name}: {project.Language} is not supported.";
+                yield return $"{project.Language} is not supported.";
             }
             else if (project.MetadataReferences.Count == 0)
             {
-                yield return $"{project.Name}: loaded without references. Run `dotnet restore`.";
+                yield return "Loaded without references. Run `dotnet restore`.";
             }
             else if (!PossibleAssetsFiles(project).Any(File.Exists))
             {
-                yield return $"{project.Name}: packages are not restored. Run `dotnet restore`.";
+                yield return "Packages are not restored. Run `dotnet restore`.";
             }
         }
 

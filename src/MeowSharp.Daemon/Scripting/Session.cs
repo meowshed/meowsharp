@@ -19,6 +19,9 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
 {
     private const int MaxAnswer = 30_000;
 
+    // How much of a note is repeated after its full text.
+    private const int MaxRepeated = 120;
+
     // How long a cancelled script gets to end. Code outside the script may not look at the token.
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(3);
 
@@ -52,6 +55,9 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
 
     // The version of the code that each remembered name was computed from.
     private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
+
+    // Notes about the load that this session has shown in full.
+    private readonly HashSet<string> _told = new(StringComparer.Ordinal);
     private CSharpCompilation? _last;
     private object?[] _state = [];
     private int _inputs;
@@ -108,6 +114,7 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
 
         _globals.Solution = snapshot.Solution;
         _globals.BuildMessages = snapshot.BuildMessages;
+        _globals.NotBuilt = snapshot.NotBuilt;
         _globals.Reload = reload;
         using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         time.CancelAfter(timeout);
@@ -212,7 +219,19 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
             .Where(n => _names.TryGetValue(n, out var version) && version != snapshot.Version)
             .Distinct()
             .ToList();
-        List<string> notes = [.. snapshot.Problems.Select(p => $"INCOMPLETE: {p}")];
+        List<string> notes = [.. snapshot.Problems.Where(p => !_told.Contains(p)).Select(p => $"INCOMPLETE: {p}")];
+        if (snapshot.Problems.Where(_told.Contains).ToList() is [var first, .. var others])
+        {
+            var more = others.Count == 0 ? "" : $" And {others.Count} more problem(s).";
+            notes.Add($"INCOMPLETE, as said in full before: {Shorten(first)}{more}");
+        }
+
+        if (snapshot.NotBuiltNote is { } notBuilt && _told.Add(notBuilt))
+        {
+            notes.Add(notBuilt);
+        }
+
+        _told.UnionWith(snapshot.Problems);
         if (old.Count > 0)
         {
             notes.Add($"OLD CODE: the code has changed since {string.Join(", ", old)} got a value. Compute it again if it describes the code.");
@@ -220,6 +239,8 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
 
         return notes;
     }
+
+    private static string Shorten(string text) => text.Length <= MaxRepeated ? text : $"{text[..MaxRepeated]}...";
 
     private static string Describe(Exception exception)
     {
