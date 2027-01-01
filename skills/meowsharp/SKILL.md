@@ -25,8 +25,15 @@ Roslyn knows what each name means and the diff shows every new error.
 
 ## When to use it
 
-- **Use it** when the answer depends on meaning: who calls this, what
-  implements it, which code reads a property, whether a change compiles.
+- **Use it first** when the answer depends on types or on a rule that
+  you have to write: what type an expression has, which parameter is
+  never used, which calls a migration has to touch. Here it saves the
+  most, because the other way is to build your own analyzer.
+- **Use it** when many members share a name: who calls this, what
+  implements it, which code reads a property.
+- **Use text search** when the name is rare or the declaration says it
+  all, such as the classes that name a base class. It is as right and
+  needs fewer steps.
 - **Use it for refactorings**, from one rename to a bulk change of the
   whole solution, also for those that you have to invent.
 - **Use it for custom analysis**: a rule of the project, a measure, or
@@ -35,8 +42,8 @@ Roslyn knows what each name means and the diff shows every new error.
 - **Check edits made elsewhere** from the shell with `meowsharp check`.
   It shows the errors and warnings that are new since
   `meowsharp check --start`, and nothing when there are none.
-- **Use text search** for words in comments, texts, and files that
-  aren't C#.
+- **Use text search also** for words in comments, texts, and files that
+  aren't C#. A refactoring doesn't change those.
 - **Use your ordinary edit tool** for a small edit that you can see in
   full. Then check it with `DiagnosticsAsync`.
 
