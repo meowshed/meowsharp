@@ -49,7 +49,10 @@ check that is slow, or that needs a schedule, there and not to `ci.yml`.
 
 Until an agent can query and change MeowSharp through MeowSharp, work on
 the path to that [comes first](project/vision.md#dogfooding-first). Once
-it can, use the tool for C# changes in this repository:
+it can, use the tool where it is meant to help: for questions about
+meaning, for changes in many places, and to check every change. Write
+new files and make small edits with ordinary tools, and then look at
+`meowsharp check` or `DiagnosticsAsync`. Besides:
 
 - Run the daemon from an installed build of a commit that passed
   `mise run verify`, not from the working tree, so that a broken change

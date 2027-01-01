@@ -47,10 +47,11 @@ the design or ownership changes. Link any deferral.
 ## Use the tool on itself
 
 When the `meowsharp` MCP server is connected, use it for semantic
-questions about this repository's C# code and for refactoring it. When
-it fails, misleads, or needs several attempts, tell the user what
-happened, with the script and the answer, and propose an issue. Then
-fall back to file edits. See [WORKFLOW.md](WORKFLOW.md#dogfooding).
+questions about this repository's C# code, for refactoring it, and to
+check every change of it. Write new files and small edits with ordinary
+tools. When it fails, misleads, or needs several attempts, tell the user
+what happened, with the script and the answer, and propose an issue.
+Then fall back to file edits. See [WORKFLOW.md](WORKFLOW.md#dogfooding).
 
 ## Worktree and checks
 
