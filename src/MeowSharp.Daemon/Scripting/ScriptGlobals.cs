@@ -140,10 +140,15 @@ public sealed class ScriptGlobals
     /// </summary>
     /// <param name="maxTargets">Don't go from a member to what overrides or implements it when there are more than this.</param>
     /// <param name="where">Which places count, such as those outside of tests. Null is all.</param>
+    /// <param name="links">Further steps that are possible, such as those of a framework.</param>
     /// <param name="solution">A changed solution, or null for the code on disk.</param>
-    public async Task<CallGraph> CallsAsync(int maxTargets = 20, Func<Reference, bool>? where = null, Solution? solution = null)
+    public async Task<CallGraph> CallsAsync(
+        int maxTargets = 20,
+        Func<Reference, bool>? where = null,
+        IEnumerable<(SymbolName From, SymbolName To)>? links = null,
+        Solution? solution = null)
     {
-        var graph = new CallGraph(await ReferencesAsync(solution).ConfigureAwait(false), maxTargets, where);
+        var graph = new CallGraph(await ReferencesAsync(solution).ConfigureAwait(false), maxTargets, where, links);
         _graphs.Add(new WeakReference<CallGraph>(graph));
         return graph;
     }

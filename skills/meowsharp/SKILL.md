@@ -138,5 +138,7 @@ await ApplyAsync(changed)
 - [Analysis](references/analysis.md): diagnostics, your own rules in
   syntax and meaning, unused code, the way from one member to another,
   data flow.
+- [Frameworks](references/frameworks.md): calls that ASP.NET Core makes
+  and no code shows.
 - [Refactoring](references/refactoring.md): rename, signatures, your own
   bulk changes, moving types, checking edits.

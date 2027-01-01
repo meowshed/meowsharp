@@ -127,8 +127,11 @@ index.Declarations
 ```
 
 ```text
+Checkout.cs:3: M:Shop.Checkout.#ctor(Shop.OrderService)
 Checkout.cs:5: M:Shop.Checkout.Run(Shop.Order)
 Checkout.cs:11: M:Shop.Checkout.Total(System.Collections.Generic.IEnumerable{Shop.Order},System.Decimal)
+Order.cs:3: M:Shop.Order.#ctor(System.Int32,System.Decimal)
+OrderService.cs:3: M:Shop.OrderService.#ctor(Shop.IOrderStore)
 OrderService.cs:11: M:Shop.OrderService.Cancel(System.Int32)
 OrderService.cs:24: M:Shop.OrderService.Round(System.Decimal)
 ```

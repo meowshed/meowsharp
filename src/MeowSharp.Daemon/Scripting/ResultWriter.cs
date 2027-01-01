@@ -57,6 +57,7 @@ internal sealed class ResultWriter(string root)
         Reference reference => $"{Relative(reference.Path)}:{reference.Line}: {reference.From} {Verb(reference.Kind)} {reference.To}",
         CallStep { Place: { } place } call => $"{Relative(place.Path)}:{place.Line}: {call.From} {Verb(place.Kind)} {call.To}",
         CallStep { IsCertain: true } call => $"  {call.From} runs {call.To}",
+        CallStep { IsLink: true } call => $"  {call.From} can lead to {call.To}",
         CallStep call => $"  {call.From} can be {call.To}",
         Declaration declaration => $"{Relative(declaration.Path)}:{declaration.Line}: {declaration.Name}",
         Document document => Relative(document.FilePath ?? document.Name),

@@ -171,7 +171,8 @@ OrderService.cs:8: M:Shop.OrderService.Submit(Shop.Order) calls M:Shop.IOrderSto
 - Pass `where` to choose the places that count, such as those outside of
   tests.
 - What the framework calls has no caller here: middleware, controllers,
-  options, event handlers, and background services.
+  options, event handlers, and background services. Add such steps as
+  [links](frameworks.md).
 
 ## What a piece of code reads and writes
 

@@ -91,7 +91,8 @@ calls in the code, and the way from a member to what overrides or
 implements it, which is only possible and marked so. It doesn't go on
 from a member with more than 20 implementations, or another number that
 the script gives, and a note names these members. Code in lambdas and
-local functions belongs to the member around it.
+local functions belongs to the member around it. A script can add steps
+that only it knows, such as those of a framework.
 
 ### Diagnostics
 
