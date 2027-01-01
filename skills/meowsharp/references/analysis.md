@@ -85,6 +85,35 @@ unused
 OrderService.Round(decimal) at OrderService.cs:24
 ```
 
+## The way from one member to another
+
+Questions about behavior, such as whether a request can reach a blocking
+call, follow calls. `CallsAsync` gives the call graph, and `Path` the
+shortest way.
+
+```csharp
+var calls = await CallsAsync();
+calls.Path(await NameAsync("Checkout.Run"), await NameAsync("MemoryStore.Save"))
+```
+
+```text
+Checkout.cs:7: M:Shop.Checkout.Run(Shop.Order) calls M:Shop.OrderService.Submit(Shop.Order)
+OrderService.cs:8: M:Shop.OrderService.Submit(Shop.Order) calls M:Shop.IOrderStore.Save(Shop.Order)
+  M:Shop.IOrderStore.Save(Shop.Order) can be M:Shop.MemoryStore.Save(Shop.Order)
+```
+
+- `Reaching` has all that can reach a member, and `ReachedFrom` all that
+  a member can reach. `CallersOf` and `CalleesOf` go one step.
+- A step with `IsCertain` is in the code. The others are only possible,
+  such as from an interface to one of its implementations.
+- After `LEFT OUT`, a way that isn't found proves nothing. The note
+  names members with more than 20 implementations. Pass `maxTargets` to
+  follow them, and expect that almost everything is connected then.
+- Pass `where` to choose the places that count, such as those outside of
+  tests.
+- What the framework calls has no caller here: middleware, controllers,
+  options, event handlers, and background services.
+
 ## What a piece of code reads and writes
 
 This tells which parameters and results a method needs when you extract

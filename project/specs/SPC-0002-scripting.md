@@ -2,7 +2,7 @@
 id: SPC-0002
 artifact: spec
 status: live
-revised: 2026-12-31
+revised: 2027-01-01
 states:
   [
     REQ-0006,
@@ -13,6 +13,7 @@ states:
     REQ-0011,
     REQ-0012,
     REQ-0015,
+    REQ-0016,
   ]
 ---
 
@@ -84,6 +85,13 @@ constructor that the code doesn't write, and uses by reflection.
 The index has a part for each project. A part is kept in memory and in
 the cache until the project or something it depends on changes, like the
 diagnostics.
+
+`CallsAsync` returns a call graph over this index. Its steps are the
+calls in the code, and the way from a member to what overrides or
+implements it, which is only possible and marked so. It doesn't go on
+from a member with more than 20 implementations, or another number that
+the script gives, and a note names these members. Code in lambdas and
+local functions belongs to the member around it.
 
 ### Diagnostics
 

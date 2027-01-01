@@ -13,6 +13,7 @@ namespace MeowSharp.Daemon.Scripting;
 public sealed class ScriptGlobals
 {
     private readonly ConcurrentQueue<string> _notes = [];
+    private readonly ConcurrentBag<WeakReference<CallGraph>> _graphs = [];
 
     /// <summary>The code as it is on disk when the run begins, or after the last <see cref="ApplyAsync"/>.</summary>
     public Solution Solution { get; internal set; } = null!;
@@ -134,11 +135,40 @@ public sealed class ScriptGlobals
     public Task<ReferenceIndex> ReferencesAsync(Solution? solution = null) =>
         ReferenceIndex.CreateAsync(solution ?? Solution, Cancellation);
 
+    /// <summary>
+    /// Which member calls which, also through interfaces and overrides. A note says which members it didn't follow.
+    /// </summary>
+    /// <param name="maxTargets">Don't go from a member to what overrides or implements it when there are more than this.</param>
+    /// <param name="where">Which places count, such as those outside of tests. Null is all.</param>
+    /// <param name="solution">A changed solution, or null for the code on disk.</param>
+    public async Task<CallGraph> CallsAsync(int maxTargets = 20, Func<Reference, bool>? where = null, Solution? solution = null)
+    {
+        var graph = new CallGraph(await ReferencesAsync(solution).ConfigureAwait(false), maxTargets, where);
+        _graphs.Add(new WeakReference<CallGraph>(graph));
+        return graph;
+    }
+
+    /// <summary>The name of a type or member for the index of references and the call graph.</summary>
+    /// <param name="name">A name as for <see cref="FindAsync"/>.</param>
+    /// <param name="solution">Where to look, or null for <see cref="Solution"/>.</param>
+    public async Task<SymbolName> NameAsync(string name, Solution? solution = null) =>
+        SymbolName.Of(await FindAsync(name, solution).ConfigureAwait(false)) ?? throw new ArgumentException($"{name} has no name outside its member.");
+
     private NamedCode In(Solution? solution) => new(solution ?? Solution, Root, Cancellation);
 
     /// <summary>What the calls of this run have to tell the reader. Taking it empties it.</summary>
     internal IEnumerable<string> TakeNotes()
     {
+        foreach (var weak in _graphs)
+        {
+            if (weak.TryGetTarget(out var graph) && graph.TakeLeftOut() is { Count: > 0 } leftOut)
+            {
+                var largest = leftOut.OrderByDescending(l => l.Targets).Take(3).Select(l => $"{l.Member} ({l.Targets})");
+                var more = leftOut.Count > 3 ? ", ..." : "";
+                _notes.Enqueue($"LEFT OUT: the call graph didn't follow {leftOut.Count} member(s) with too many implementations: {string.Join(", ", largest)}{more}.");
+            }
+        }
+
         List<string> notes = [.. _notes.Distinct()];
         _notes.Clear();
         return notes;
