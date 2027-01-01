@@ -94,3 +94,14 @@ missing or older than its source, and what NuGet reported.
 
 The index of references MUST have every place that Roslyn's own search
 finds, and after edits it MUST equal an index made from nothing.
+
+## REQ-0016
+
+- class: functional
+- status: proposed
+- revised: 2027-01-01
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/CallGraphTests.cs]
+
+The call graph MUST follow interfaces, overrides, and lambdas, MUST tell
+steps that are only possible, and MUST name what it didn't follow.

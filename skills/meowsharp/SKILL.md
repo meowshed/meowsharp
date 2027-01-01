@@ -134,6 +134,7 @@ await ApplyAsync(changed)
 - [Search](references/search.md): callers, implementations, references,
   outlines, and the index for questions about the whole solution.
 - [Analysis](references/analysis.md): diagnostics, your own rules in
-  syntax and meaning, unused code, data flow.
+  syntax and meaning, unused code, the way from one member to another,
+  data flow.
 - [Refactoring](references/refactoring.md): rename, signatures, your own
   bulk changes, moving types, checking edits.
