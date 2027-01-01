@@ -58,15 +58,24 @@ it can't be corrected this way.
 C# reads `await (task)` in a block of a script as a call of a method
 `await`. It waits for the task here, as it does outside of a block.
 
-`Solution` is the code on disk when the input begins. While the input
-runs, only `ApplyAsync` renews it.
+`Solution` is the code on disk when the input begins, also for one that
+waited for its turn. While the input runs, only `ApplyAsync` renews it.
+Between inputs, the session holds no code except in its variables.
+
+An input whose client leaves is told to end, and the session stays.
 
 ### Stopping
 
 Scripts run inside the daemon, next to the loaded solution. Before a
-script runs, each of its loops and functions gets a check that ends it
-when its time is up or the stack is almost full. The time is 50 seconds
-unless the request says otherwise.
+script runs, each of its loops, jumps, and bodies gets a check that ends
+it when its time is up or the stack is almost full. A class whose fields
+run code gets a hidden first field for that. The time is 50 seconds
+unless the request says otherwise. It is also the time of everything
+that the input starts and leaves behind, which ends at the latest with
+the session.
+
+Lambdas that become expression trees get no check, because they hold no
+statements.
 
 Code outside the script, such as a long call into Roslyn, stops only if
 it got the `Cancellation` token. If it doesn't stop within 3 seconds,
@@ -76,13 +85,15 @@ mistakes, not against hostile code.
 ### Answers
 
 An input has a value when it ends in an expression without a semicolon.
-A sequence prints one item per line. Symbols, syntax, and diagnostics
-print with their file and line. An answer holds 30,000 characters.
+A sequence prints one item per line, and a group its key too. Symbols,
+syntax, and diagnostics print with their file and line. An answer holds
+30,000 characters.
 
 A compile error comes with the members or overloads that exist. Notes
-name an incomplete load, cut output, and variables that got their value
-before the code changed, except numbers and texts. A variable that the
-input sets before it reads it isn't named.
+name an incomplete load, cut output, and variables with values from
+before the code changed, except numbers and texts. A value is as old as
+the oldest one that it was made from. A variable that the input sets
+before it reads it isn't named.
 
 ### References
 

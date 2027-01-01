@@ -41,7 +41,14 @@ internal sealed class ResultWriter(string root)
     }
 
     /// <summary>One item as text.</summary>
-    public string Describe(object? value) => value switch
+    public string Describe(object? value)
+    {
+        // A list can contain itself.
+        ScriptGuard.Function();
+        return Text(value);
+    }
+
+    private string Text(object? value) => value switch
     {
         null => "null",
         string text => text,
@@ -63,9 +70,23 @@ internal sealed class ResultWriter(string root)
         Document document => Relative(document.FilePath ?? document.Name),
         Project project => project.Name,
         ITuple tuple => string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Describe(tuple[i]))),
+        _ when PairOf(value) is var (key, content) => $"{Describe(key)}: {Describe(content)}",
         IEnumerable nested => $"[{string.Join(", ", nested.Cast<object?>().Select(Describe))}]",
         _ => value.ToString() ?? "",
     };
+
+    /// <summary>The key and the content of a group or of an entry of a dictionary.</summary>
+    private static (object? Key, object? Content)? PairOf(object value)
+    {
+        var type = value.GetType();
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+        {
+            return (type.GetProperty("Key")!.GetValue(value), type.GetProperty("Value")!.GetValue(value));
+        }
+
+        var group = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IGrouping<,>));
+        return group is null ? null : (group.GetProperty("Key")!.GetValue(value), ((IEnumerable)value).Cast<object?>().ToList());
+    }
 
     private static string Verb(ReferenceKind kind) => kind switch
     {

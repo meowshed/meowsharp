@@ -31,24 +31,38 @@ internal sealed class SessionStore : IDisposable
     {
         var watch = Stopwatch.StartNew();
         var loaded = _solutions.Get(request.Path);
-        var snapshot = await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false);
-        var refreshed = watch.Elapsed;
-
-        var session = request.Session is { } name ? Get(loaded, name, request.Reset) : Create(loaded);
-        try
+        var refreshing = TimeSpan.Zero;
+        var reset = request.Reset;
+        while (true)
         {
-            var response = await session
-                .RunAsync(request.Code, snapshot, TimeSpan.FromSeconds(request.TimeoutSeconds), cancellationToken)
-                .ConfigureAwait(false);
-            _journal?.Write(request, response, refreshed, watch.Elapsed - refreshed);
-            return response;
-        }
-        finally
-        {
-            if (request.Session is null)
+            var session = request.Session is { } name ? Get(loaded, name, reset) : Create(loaded);
+            try
             {
-                session.Dispose();
+                if (await session.RunAsync(request.Code, RefreshAsync, TimeSpan.FromSeconds(request.TimeoutSeconds), cancellationToken).ConfigureAwait(false)
+                    is { } response)
+                {
+                    _journal?.Write(request, response, refreshing, watch.Elapsed - refreshing);
+                    return response;
+                }
+
+                // While it waited, the input before it lost the session, or another request reset it.
+                reset = false;
             }
+            finally
+            {
+                if (request.Session is null)
+                {
+                    session.Dispose();
+                }
+            }
+        }
+
+        async Task<SolutionSnapshot> RefreshAsync(CancellationToken token)
+        {
+            var start = watch.Elapsed;
+            var snapshot = await loaded.RefreshAsync(token).ConfigureAwait(false);
+            refreshing += watch.Elapsed - start;
+            return snapshot;
         }
     }
 
@@ -66,10 +80,7 @@ internal sealed class SessionStore : IDisposable
         }
     }
 
-    private Session Create(LoadedSolution loaded) => new(
-        Path.GetDirectoryName(loaded.Path)!,
-        _time,
-        async cancellationToken => (await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false)).Solution);
+    private Session Create(LoadedSolution loaded) => new(Path.GetDirectoryName(loaded.Path)!, _time);
 
     private Session Get(LoadedSolution loaded, string name, bool reset)
     {

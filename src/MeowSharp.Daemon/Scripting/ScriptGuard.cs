@@ -11,21 +11,22 @@ namespace MeowSharp.Daemon.Scripting;
 /// </summary>
 public static class ScriptGuard
 {
-    private static readonly AsyncLocal<CancellationToken> Current = new();
+    private static readonly AsyncLocal<Run?> Current = new();
 
-    // How many runs are cancelled but still going. It keeps the check in a loop to one read while there are none.
-    private static int _cancelledRuns;
+    // How many runs are told to end and may still have code that goes on. It keeps the check in a loop to one read
+    // while there are none.
+    private static int _ending;
 
-    /// <summary>Ends the script if it was cancelled.</summary>
+    /// <summary>Ends the script if it was told to.</summary>
     public static void Loop()
     {
-        if (Volatile.Read(ref _cancelledRuns) > 0)
+        if (Volatile.Read(ref _ending) > 0)
         {
-            Current.Value.ThrowIfCancellationRequested();
+            Current.Value?.Token.ThrowIfCancellationRequested();
         }
     }
 
-    /// <summary>Ends the script if it was cancelled or is about to run out of stack.</summary>
+    /// <summary>Ends the script if it was told to or is about to run out of stack.</summary>
     /// <exception cref="InsufficientExecutionStackException">The recursion is too deep.</exception>
     public static void Function()
     {
@@ -33,27 +34,57 @@ public static class ScriptGuard
         Loop();
     }
 
-    /// <summary>Runs a script whose loops and functions end once the token is cancelled.</summary>
+    /// <summary>The same as <see cref="Function"/>, as the value of a field.</summary>
+    public static bool First()
+    {
+        Function();
+        return true;
+    }
+
+    /// <summary>
+    /// Runs a script whose loops and functions end once the token is cancelled, also those of tasks that it starts and
+    /// leaves behind.
+    /// </summary>
     internal static async Task<T> RunAsync<T>(Func<Task<T>> script, CancellationToken cancellationToken)
     {
-        Current.Value = cancellationToken;
-        var counted = 0;
-        var registration = cancellationToken.Register(() =>
+        Current.Value = Run.Start(cancellationToken);
+        return await script().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One run with all that it started. Every task of it holds this object in its context, so the run is over when the
+    /// garbage collector finds that nothing does.
+    /// </summary>
+    private sealed class Run
+    {
+        private int _isEnding;
+
+        private Run(CancellationToken token) => Token = token;
+
+        ~Run()
         {
-            Interlocked.Increment(ref _cancelledRuns);
-            Volatile.Write(ref counted, 1);
-        });
-        try
-        {
-            return await script().ConfigureAwait(false);
-        }
-        finally
-        {
-            // Disposing waits for the callback, so the count is final.
-            await registration.DisposeAsync().ConfigureAwait(false);
-            if (Volatile.Read(ref counted) == 1)
+            if (_isEnding == 1)
             {
-                Interlocked.Decrement(ref _cancelledRuns);
+                Interlocked.Decrement(ref _ending);
+            }
+        }
+
+        public CancellationToken Token { get; }
+
+        public static Run Start(CancellationToken token)
+        {
+            var run = new Run(token);
+
+            // The token must not keep the run alive.
+            token.UnsafeRegister(static weak => End((WeakReference<Run>)weak!), new WeakReference<Run>(run));
+            return run;
+        }
+
+        private static void End(WeakReference<Run> weak)
+        {
+            if (weak.TryGetTarget(out var run) && Interlocked.Exchange(ref run._isEnding, 1) == 0)
+            {
+                Interlocked.Increment(ref _ending);
             }
         }
     }

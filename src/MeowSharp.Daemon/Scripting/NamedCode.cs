@@ -23,19 +23,32 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
         memberOptions: SymbolDisplayMemberOptions.IncludeContainingType);
 
+    private static readonly SymbolDisplayFormat WithTypeParameters = WithoutParameters.WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters);
+
     /// <summary>The type or member with a name such as `Order`, `Order.Submit`, or `Order.Submit(string)`.</summary>
     /// <exception cref="ArgumentException">Nothing or several things match. The message lists what does exist.</exception>
     public async Task<ISymbol> FindAsync(string name)
     {
         // The name of a type alone means the type, and Order.Order its constructor.
-        var isConstructor = name.Split('(')[0].Split('.') is [.., var last, var again] && last == again;
+        var isConstructor = PartsOf(name) is [.., var last, var again] && last == again;
         var named = (await NamedAsync(name).ConfigureAwait(false))
             .ToLookup(s => s is IMethodSymbol { MethodKind: MethodKind.Constructor });
 
         // A type can also be in a namespace of the same name.
         var found = named[isConstructor && named[true].Any()].ToList();
+        if (found.Count == 0)
+        {
+            // Roslyn has names of its own for operators, indexers, and explicit implementations.
+            found = [.. (await MembersAsync().ConfigureAwait(false)).Where(s => Listed(s) == name)];
+        }
 
-        // Session is the type, although Request.Session ends in the same name.
+        // A name as this class lists it means only that, such as Result, next to Result<T>. And Session is the type,
+        // although Request.Session ends in the same name.
+        if (found.Where(s => Listed(s) == name).ToList() is [var listed])
+        {
+            return listed;
+        }
+
         if (found.Where(s => ShortName(s) == name).ToList() is [var exact])
         {
             return exact;
@@ -142,24 +155,38 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         solution.GetDocumentIdsWithFilePath(file).IsEmpty || SourceFiles.IsBuildOutput(file)
         || file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The name as the lists in the messages show it.</summary>
+    private static string Listed(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
     private static string ShortName(ISymbol symbol) => symbol.ToDisplayString(WithoutNamespace);
 
     private static string SimpleName(string name)
     {
-        var plain = name.Split('(')[0];
-        return plain[(plain.LastIndexOf('.') + 1)..];
+        return PartsOf(name)[^1];
     }
 
     private static bool IsNamed(ISymbol symbol, string name)
     {
-        var full = symbol.ToDisplayString(name.Contains('(', StringComparison.Ordinal) ? SymbolDisplayFormat.CSharpErrorMessageFormat : WithoutParameters);
-        if (full == name || full.EndsWith($".{name}", StringComparison.Ordinal))
+        var full = symbol.ToDisplayString(
+            name.Contains('(', StringComparison.Ordinal) ? SymbolDisplayFormat.CSharpErrorMessageFormat
+            : name.Contains('<', StringComparison.Ordinal) ? WithTypeParameters
+            : WithoutParameters);
+        return full == name || full.EndsWith($".{name}", StringComparison.Ordinal) || Listed(symbol) == name;
+    }
+
+    /// <summary>The parts of a name without type parameters and parameters.</summary>
+    private static string[] PartsOf(string name)
+    {
+        var plain = new System.Text.StringBuilder();
+        var depth = 0;
+        foreach (var c in name.Split('(')[0])
         {
-            return true;
+            depth += c == '<' ? 1 : 0;
+            plain.Append(depth == 0 ? $"{c}" : "");
+            depth -= c == '>' ? 1 : 0;
         }
 
-        // The parameters without their namespaces, as this class lists them.
-        return symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) == name;
+        return plain.ToString().Split('.');
     }
 
     private static string Code(Part part) => part.Text.ToString(part.Span).WithLineEndings();
@@ -179,7 +206,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     /// <summary>Everything with the name. Only the projects that declare it are compiled, with what they depend on.</summary>
     private async Task<List<ISymbol>> NamedAsync(string name)
     {
-        var path = name.Split('(')[0].Split('.');
+        var path = PartsOf(name);
         var declares = await Task.WhenAll(solution.Projects.Select(p => Task.Run(() => DeclaresAsync(p, path), cancellationToken))).ConfigureAwait(false);
         var found = await FindIn(solution.Projects.Where((_, i) => declares[i])).ConfigureAwait(false);
 
@@ -218,18 +245,30 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         }),
     ];
 
+    /// <summary>Every member, also those that Roslyn's search by name leaves out.</summary>
+    private async Task<IEnumerable<ISymbol>> MembersAsync() =>
+        (await DeclarationsAsync(solution.Projects, null).ConfigureAwait(false)).OfType<INamedTypeSymbol>()
+            .SelectMany(t => t.GetMembers()).Where(m => !m.IsImplicitlyDeclared);
+
     /// <summary>What the source declares, each once however many target frameworks compile it.</summary>
     private async Task<IEnumerable<ISymbol>> DeclarationsAsync(IEnumerable<Project> projects, string? name)
     {
         var found = await Task.WhenAll(projects.Select(p => Task.Run(
             () => SymbolFinder.FindSourceDeclarationsAsync(p, n => name is null || n == name, SymbolFilter.TypeAndMember, cancellationToken),
             cancellationToken))).ConfigureAwait(false);
-        var symbols = found.SelectMany(s => s).ToList();
+        var symbols = found.Zip(projects, (all, project) => all.Select(s => (Symbol: s, project.FilePath))).SelectMany(s => s).ToList();
 
         // A constructor has the name of its type for a reader, but not for Roslyn.
-        symbols.AddRange(symbols.OfType<INamedTypeSymbol>().SelectMany(t => t.InstanceConstructors).Where(c => !c.IsImplicitlyDeclared).ToList());
+        symbols.AddRange(symbols.Where(s => s.Symbol is INamedTypeSymbol)
+            .SelectMany(t => ((INamedTypeSymbol)t.Symbol).InstanceConstructors.Select(c => (Symbol: (ISymbol)c, t.FilePath)))
+            .Where(c => !c.Symbol.IsImplicitlyDeclared).ToList());
+
+        // A file can be in several projects. And a target framework can leave out a part of a type, so the most complete
+        // one counts.
         return symbols
-            .Where(s => s.Locations.Any(l => l.IsInSource && !SourceFiles.IsBuildOutput(l.SourceTree.FilePath)))
+            .Where(s => s.Symbol.Locations.Any(l => l.IsInSource && !SourceFiles.IsBuildOutput(l.SourceTree.FilePath)))
+            .GroupBy(s => (s.FilePath, s.Symbol.GetDocumentationCommentId() ?? Listed(s.Symbol)))
+            .Select(g => g.MaxBy(s => s.Symbol.DeclaringSyntaxReferences.Length).Symbol)
             .DistinctBy(s => (s.Locations[0].SourceTree?.FilePath, s.Locations[0].SourceSpan, s.Kind));
     }
 
