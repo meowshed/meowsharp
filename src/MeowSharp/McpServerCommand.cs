@@ -35,6 +35,7 @@ internal sealed class CSharpTool : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1);
     private readonly string _session = $"mcp-{Guid.NewGuid():N}";
     private DaemonConnection? _daemon;
+    private bool _restarted;
 
     [McpServerTool(Name = "csharp", Destructive = true, ReadOnly = false, OpenWorld = false)]
     [Description("""
@@ -96,10 +97,15 @@ internal sealed class CSharpTool : IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await SendAsync(request, cancellationToken).ConfigureAwait(false) switch
+            _restarted = false;
+            var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+            string[] restart = _restarted && !reset
+                ? ["NEW SESSION: the daemon had ended and was started again. Variables from earlier calls are gone."]
+                : [];
+            return response switch
             {
-                RunResponse run => Result(string.Join('\n', [run.Text.TrimEnd(), .. run.Notes]), run.Outcome != RunOutcome.Completed),
-                ErrorResponse error => Result(error.Message, isError: true),
+                RunResponse run => Result(string.Join('\n', [run.Text.TrimEnd(), .. run.Notes, .. restart]), run.Outcome != RunOutcome.Completed),
+                ErrorResponse error => Result(string.Join('\n', [error.Message, .. restart]), isError: true),
                 var other => throw new InvalidOperationException($"Unexpected answer {other.GetType().Name}."),
             };
         }
@@ -121,10 +127,17 @@ internal sealed class CSharpTool : IAsyncDisposable
 
     private async Task<Response> SendAsync(Request request, CancellationToken cancellationToken)
     {
+        var fresh = _daemon is null;
         _daemon ??= await DaemonLauncher.ConnectAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             return await _daemon.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RequestNotSentException) when (!fresh)
+        {
+            await CloseAsync().ConfigureAwait(false);
+            _restarted = true;
+            return await SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch
         {

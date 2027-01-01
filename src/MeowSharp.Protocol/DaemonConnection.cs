@@ -80,12 +80,33 @@ public sealed class DaemonConnection : IAsyncDisposable
     /// <summary>Sends a request and waits for the answer.</summary>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Stops waiting. Close the connection to cancel the work in the daemon.</param>
-    /// <exception cref="IOException">The daemon ended before it answered.</exception>
+    /// <exception cref="RequestNotSentException">The daemon had already ended. It did nothing with the request.</exception>
+    /// <exception cref="IOException">The daemon ended before it answered. It may have done a part of the work.</exception>
     public async Task<Response> SendAsync(Request request, CancellationToken cancellationToken)
     {
-        await _messages.WriteAsync(request, cancellationToken).ConfigureAwait(false);
-        return await _messages.ReadAsync<Response>(cancellationToken).ConfigureAwait(false)
-            ?? throw new IOException($"The daemon ended before it answered. See {DaemonChannel.LogFile}.");
+        try
+        {
+            await _messages.WriteAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException e)
+        {
+            // Only a whole line is a request, so the daemon didn't run it.
+            throw new RequestNotSentException($"The daemon had already ended. See {DaemonChannel.LogFile}.", e);
+        }
+
+        Response? response;
+        IOException? cause = null;
+        try
+        {
+            response = await _messages.ReadAsync<Response>(cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException e)
+        {
+            (response, cause) = (null, e);
+        }
+
+        var effects = request is RunRequest ? " The code may have run and changed files. Variables of the session are gone." : "";
+        return response ?? throw new IOException($"The daemon ended before it answered.{effects} See {DaemonChannel.LogFile}.", cause);
     }
 
     /// <inheritdoc/>

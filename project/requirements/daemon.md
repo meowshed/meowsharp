@@ -1,7 +1,7 @@
 ---
 artifact: requirements
 topic: daemon
-revised: 2026-12-31
+revised: 2027-01-01
 ---
 
 # Daemon requirements
@@ -58,3 +58,15 @@ An answer MUST name each project that didn't load completely, and why.
 - tests: [tests/MeowSharp.EndToEnd.Tests/FreshnessTests.cs]
 
 A build of a loaded solution MUST work while the daemon runs.
+
+## REQ-0013
+
+- class: functional
+- status: proposed
+- revised: 2027-01-01
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/McpTests.cs]
+
+A call through the MCP server MUST work after the daemon ended, and its
+answer MUST say that earlier variables are gone. Code that may have run
+already MUST NOT be sent again.

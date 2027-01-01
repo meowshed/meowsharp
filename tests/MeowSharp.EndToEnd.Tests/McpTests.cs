@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -26,16 +27,40 @@ public sealed class McpTests
     }
 
     [Fact]
-    public async Task A_client_survives_a_restart_of_the_daemon()
+    public async Task A_call_after_the_daemon_ended_works_and_says_that_variables_are_gone()
     {
         await using var sandbox = new Sandbox();
         await using var client = await sandbox.McpAsync();
-        await CallAsync(client, "1");
+        await CallAsync(client, "var n = 1;");
+        using var daemon = Process.GetProcessById(Sandbox.DaemonOf(await sandbox.StatusAsync()));
         await sandbox.MeowSharpAsync("stop");
+        await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
 
-        await CallAsync(client, "2");
+        var answer = await CallAsync(client, "2");
+        var next = await CallAsync(client, "3");
 
-        Assert.StartsWith("3", Text(await CallAsync(client, "3")), StringComparison.Ordinal);
+        Assert.NotEqual(true, answer.IsError);
+        Assert.StartsWith("2", Text(answer), StringComparison.Ordinal);
+        Assert.Contains("NEW SESSION", Text(answer), StringComparison.Ordinal);
+        Assert.StartsWith("3", Text(next), StringComparison.Ordinal);
+        Assert.DoesNotContain("NEW SESSION", Text(next), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_script_that_was_running_when_the_daemon_ended_is_not_run_again()
+    {
+        await using var sandbox = new Sandbox();
+        await using var client = await sandbox.McpAsync();
+
+        var answer = await CallAsync(
+            client,
+            """File.AppendAllText(Path.Combine(Root, "ran.txt"), "x"); System.Diagnostics.Process.GetCurrentProcess().Kill();""");
+        var next = await CallAsync(client, "3");
+
+        Assert.True(answer.IsError);
+        Assert.Contains("may have run", Text(answer), StringComparison.Ordinal);
+        Assert.Equal("x", sandbox.Read("App/ran.txt"));
+        Assert.StartsWith("3", Text(next), StringComparison.Ordinal);
     }
 
     private static async Task<CallToolResult> CallAsync(McpClient client, string code) =>
