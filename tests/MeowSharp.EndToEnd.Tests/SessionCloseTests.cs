@@ -15,8 +15,8 @@ public sealed class SessionCloseTests
         await using var sandbox = new Sandbox();
         await sandbox.ExpectAsync("dotnet", "restore", "App");
         using var log = new DaemonLog(Path.Combine(sandbox.Root, "daemon.log"));
-        using var solutions = new SolutionStore(log);
         var clock = new Clock();
+        using var solutions = new SolutionStore(log, clock);
         using var sessions = new SessionStore(solutions, null, clock);
         var release = Path.Combine(sandbox.Root, "release");
         await RunAsync("idle", "var n = 1;");
@@ -40,6 +40,33 @@ public sealed class SessionCloseTests
         async Task<RunOutcome> RunAsync(string session, string code) => (await sessions.RunAsync(
             new RunRequest(Path.Combine(sandbox.Root, "App"), code, session, Reset: false, RunRequest.DefaultTimeoutSeconds),
             TestContext.Current.CancellationToken)).Outcome;
+    }
+
+    [Fact]
+    public async Task A_solution_without_a_session_is_unloaded_and_comes_back()
+    {
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        using var log = new DaemonLog(Path.Combine(sandbox.Root, "daemon.log"));
+        var clock = new Clock();
+        using var solutions = new SolutionStore(log, clock);
+        using var sessions = new SessionStore(solutions, null, clock);
+        var loaded = solutions.Get(Path.Combine(sandbox.Root, "App"));
+        await RunAsync("var n = 1;");
+
+        clock.Pass(TimeSpan.FromMinutes(20));
+        Assert.Equal("1\n", await RunAsync("n"));
+        clock.Pass(TimeSpan.FromMinutes(20));
+        Assert.True(loaded.IsLoaded);
+        clock.Pass(TimeSpan.FromMinutes(20));
+        Assert.False(loaded.IsLoaded);
+
+        Assert.Equal("True\n", await RunAsync("Solution.Projects.Single().Documents.Any(d => d.Name == \"First.cs\")"));
+        Assert.True(loaded.IsLoaded);
+
+        async Task<string> RunAsync(string code) => (await sessions.RunAsync(
+            new RunRequest(Path.Combine(sandbox.Root, "App"), code, "s", Reset: false, RunRequest.DefaultTimeoutSeconds),
+            TestContext.Current.CancellationToken)).Text.ReplaceLineEndings("\n");
     }
 
     /// <summary>A clock that moves only when told to, and then lets its timers fire.</summary>

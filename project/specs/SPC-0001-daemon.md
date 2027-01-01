@@ -4,7 +4,16 @@ artifact: spec
 status: live
 revised: 2027-01-01
 states:
-  [REQ-0001, REQ-0002, REQ-0003, REQ-0004, REQ-0005, REQ-0013, REQ-0014]
+  [
+    REQ-0001,
+    REQ-0002,
+    REQ-0003,
+    REQ-0004,
+    REQ-0005,
+    REQ-0017,
+    REQ-0018,
+    REQ-0021,
+  ]
 ---
 
 # The daemon and its solutions
@@ -41,6 +50,14 @@ The daemon ends on `stop`, on `SIGTERM`, or after 15 minutes without
 connections. `MEOWSHARP_IDLE_SECONDS` changes that time. `SIGINT` and
 `SIGHUP` don't end it, because they are meant for the client that
 started it.
+
+### Memory
+
+A solution without a session is unloaded after 30 minutes without a
+request. The next request opens it again, from the cache when that is
+on. When no request came for a minute, the daemon also returns the
+memory that nothing needs to the system. `status` shows the memory of
+the process.
 
 ### Messages
 

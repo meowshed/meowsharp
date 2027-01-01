@@ -84,7 +84,7 @@ each project, also for a changed solution that isn't written.
 An answer with diagnostics MUST say when an analyzer of the solution is
 missing or older than its source, and what NuGet reported.
 
-## REQ-0015
+## REQ-0019
 
 - class: functional
 - status: proposed
@@ -95,7 +95,7 @@ missing or older than its source, and what NuGet reported.
 The index of references MUST have every place that Roslyn's own search
 finds, and after edits it MUST equal an index made from nothing.
 
-## REQ-0016
+## REQ-0020
 
 - class: functional
 - status: proposed

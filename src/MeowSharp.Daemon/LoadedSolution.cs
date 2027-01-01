@@ -40,7 +40,7 @@ internal sealed record SolutionSnapshot(
 /// It compares files before each request and doesn't watch them, because a watcher loses events when many files change
 /// at once, as on a branch switch. The gate lets one caller at a time do that. Snapshots are immutable.
 /// </remarks>
-internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
+internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider time) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1);
     private State? _state;
@@ -48,6 +48,12 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
     private int _version;
 
     public string Path { get; } = path;
+
+    /// <summary>When something last asked for the code.</summary>
+    public DateTimeOffset LastUsed { get; private set; } = time.GetUtcNow();
+
+    /// <summary>Whether the solution is in memory.</summary>
+    public bool IsLoaded => _state is not null;
 
     public async Task<SolutionSnapshot> RefreshAsync(CancellationToken cancellationToken)
     {
@@ -75,6 +81,31 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
             }
 
             return new SolutionSnapshot(_state.Solution, _loads, _version, _state.Problems, [.. _state.BuildMessages], _state.NotBuilt);
+        }
+        finally
+        {
+            LastUsed = time.GetUtcNow();
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Lets the memory go. The next request loads the solution again. A snapshot that is still in use stays.</summary>
+    public void Unload()
+    {
+        // A request that loads it right now uses it.
+        if (!_gate.Wait(0))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_state is not null)
+            {
+                _state.Dispose();
+                _state = null;
+                log.Write($"Unloaded {Path}.");
+            }
         }
         finally
         {

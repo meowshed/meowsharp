@@ -59,7 +59,7 @@ An answer MUST name each project that didn't load completely, and why.
 
 A build of a loaded solution MUST work while the daemon runs.
 
-## REQ-0013
+## REQ-0017
 
 - class: functional
 - status: proposed
@@ -71,7 +71,7 @@ A call through the MCP server MUST work after the daemon ended, and its
 answer MUST say that earlier variables are gone. Code that may have run
 already MUST NOT be sent again.
 
-## REQ-0014
+## REQ-0018
 
 - class: functional
 - status: proposed
@@ -81,3 +81,14 @@ already MUST NOT be sent again.
 
 An answer that uses results of an earlier daemon MUST be the one that a
 daemon without them gives. A damaged result MUST be ignored.
+
+## REQ-0021
+
+- class: non-functional
+- status: proposed
+- revised: 2027-01-01
+- verification: behavioural
+- tests: [tests/MeowSharp.EndToEnd.Tests/SessionCloseTests.cs]
+
+The daemon MUST free a solution that no session uses, and the next
+request MUST load it again.
