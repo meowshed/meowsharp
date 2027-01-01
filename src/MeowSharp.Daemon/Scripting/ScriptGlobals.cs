@@ -28,9 +28,12 @@ public sealed class ScriptGlobals
     /// <summary>What a build reports besides the diagnostics in source files.</summary>
     internal IEnumerable<string> BuildMessages { get; set; } = [];
 
+    /// <summary>The files of the projects that a build of the solution leaves out.</summary>
+    internal IReadOnlySet<string> NotBuilt { get; set; } = new HashSet<string>();
+
     /// <summary>
     /// The errors and warnings that a build reports in source files, with the settings, analyzers, and generators of
-    /// each project.
+    /// each project. Projects that the solution leaves out of its build are left out here too.
     /// </summary>
     /// <param name="solution">A changed solution, or null for the code on disk.</param>
     /// <param name="minimum">The lowest severity to include.</param>
@@ -38,7 +41,8 @@ public sealed class ScriptGlobals
         Solution? solution = null, DiagnosticSeverity minimum = DiagnosticSeverity.Warning)
     {
         solution ??= Solution;
-        return await DiagnosticsAsync(solution.Projects, solution, minimum).ConfigureAwait(false);
+        var built = solution.Projects.Where(p => p.FilePath is null || !NotBuilt.Contains(p.FilePath));
+        return await DiagnosticsAsync(built, solution, minimum).ConfigureAwait(false);
     }
 
     /// <summary>The same for one project.</summary>

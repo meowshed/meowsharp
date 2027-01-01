@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" />
+    <PackageReference Include="Microsoft.VisualStudio.SolutionPersistence" />
     <ProjectReference Include="../MeowSharp.Protocol/MeowSharp.Protocol.csproj" />
   </ItemGroup>
 </Project>

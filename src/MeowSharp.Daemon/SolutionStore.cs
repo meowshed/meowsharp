@@ -28,7 +28,8 @@ internal sealed class SolutionStore(DaemonLog log) : IDisposable
             loaded.Path,
             snapshot.Loads,
             [.. projects.OrderBy(p => p.Name, StringComparer.Ordinal)],
-            snapshot.Problems);
+            snapshot.Problems,
+            snapshot.NotBuiltNote);
     }
 
     public void Dispose()

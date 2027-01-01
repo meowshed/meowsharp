@@ -45,12 +45,14 @@ public abstract record Response;
 /// <param name="Loads">How many times the daemon has loaded it from scratch.</param>
 /// <param name="Projects">One entry for each project and target framework.</param>
 /// <param name="Problems">Why answers about this solution can be incomplete. Empty when it loaded completely.</param>
+/// <param name="NotBuilt">A note about the projects that a build of the solution leaves out, if there are any.</param>
 public sealed record StatusResponse(
     int DaemonProcessId,
     string Path,
     int Loads,
     IReadOnlyList<LoadedProject> Projects,
-    IReadOnlyList<string> Problems) : Response;
+    IReadOnlyList<string> Problems,
+    string? NotBuilt) : Response;
 
 /// <summary>A project as compiled for one target framework.</summary>
 /// <param name="Name">Its name, with the target framework in parentheses if it has several.</param>

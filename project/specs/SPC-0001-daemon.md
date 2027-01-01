@@ -79,4 +79,14 @@ An answer lists the failures that MSBuild reports, projects without
 references or without a restore, and projects in another language. A
 warning of NuGet isn't one of them, although Roslyn calls it a failure.
 Any other warning of MSBuild is listed, because Roslyn doesn't tell it
-from an error.
+from an error. An additional file that a project lists twice isn't a
+problem, because no code is missing.
+
+The same problem of several projects is one line that names them. A
+session gets each problem in full once, and then one short line in every
+answer.
+
+A solution can leave projects out of its build. Problems of these
+projects aren't listed. A note names the projects once in a session, and
+`DiagnosticsAsync` of the whole solution leaves them out. The choice is
+that of a build without a configuration: Debug, and Any CPU.
