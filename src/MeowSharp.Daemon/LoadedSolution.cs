@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using MeowSharp.Daemon.Caching;
 using MeowSharp.Daemon.Changes;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -53,6 +54,11 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_state is null && (_state = TryRestore()) is not null)
+            {
+                _version++;
+            }
+
             var updated = false;
             if (_state is null || !_state.TryUpdateFiles(out updated))
             {
@@ -82,9 +88,38 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
         _gate.Dispose();
     }
 
+    // What an earlier daemon learned from MSBuild, if it is still right.
+    private State? TryRestore()
+    {
+        var watch = Stopwatch.StartNew();
+        if (!DiskCache.IsOn || DiskCache.Read<SavedSolution>(SavedSolution.KeyOf(Path)) is not { } saved
+            || !saved.IsCurrent(SourceFiles.ImportsAround(Path)))
+        {
+            return null;
+        }
+
+        var workspace = new AdhocWorkspace();
+        try
+        {
+            saved.Open(workspace, Path);
+            var state = new State(Path, workspace, DateTime.UtcNow, [], saved.NotBuilt, saved);
+            log.Write($"Opened {Path} from the cache in {watch.ElapsedMilliseconds} ms.");
+            return state;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            log.Write($"The cache of {Path} can't be used: {e.Message}");
+            workspace.Dispose();
+            return null;
+        }
+    }
+
     private async Task<State> LoadAsync(CancellationToken cancellationToken)
     {
         var watch = Stopwatch.StartNew();
+
+        // Noted before the load, so that a change during it makes the entry on disk useless.
+        var imports = DiskCache.IsOn ? State.Stamps(SourceFiles.ImportsAround(Path), DateTime.UtcNow) : [];
         var workspace = MSBuildWorkspace.Create();
         var problems = new ConcurrentQueue<string>();
         using var failures = workspace.RegisterWorkspaceFailedHandler(e => problems.Enqueue(e.Diagnostic.Message));
@@ -103,6 +138,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
             var notBuilt = await SolutionBuild.FindExcludedAsync(Path, cancellationToken).ConfigureAwait(false);
             var state = new State(Path, workspace, started, problems, notBuilt);
+            state.Save(Path, imports);
             log.Write($"Loaded {Path} in {watch.ElapsedMilliseconds} ms, {state.Problems.Count} problem(s).");
             return state;
         }
@@ -116,21 +152,27 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
     /// <summary>What one load produced, and what the disk looked like then.</summary>
     private sealed class State : IDisposable
     {
-        private readonly MSBuildWorkspace _workspace;
+        private readonly Workspace _workspace;
         private readonly Dictionary<string, FileStamp> _inputs;
         private readonly Dictionary<string, FileStamp> _texts;
         private HashSet<string> _sources;
         private readonly string[] _directories;
         private readonly ConcurrentQueue<string> _messages = [];
 
-        public State(string path, MSBuildWorkspace workspace, DateTime started, IEnumerable<string> failures, IReadOnlySet<string> notBuilt)
+        public State(
+            string path,
+            Workspace workspace,
+            DateTime started,
+            IEnumerable<string> failures,
+            IReadOnlySet<string> notBuilt,
+            SavedSolution? saved = null)
         {
             NotBuilt = notBuilt;
             _workspace = workspace;
             Solution = new LocalAnalyzers().Use(workspace.CurrentSolution, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
             _directories = [.. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct()];
-            _sources = SourceFiles.CSharpUnder(_directories);
+            _sources = saved?.Sources ?? SourceFiles.CSharpUnder(_directories);
 
             var assets = Solution.Projects.SelectMany(PossibleAssetsFiles).Distinct().ToList();
             var analyzers = Solution.Projects.SelectMany(p => p.AnalyzerReferences).OfType<AnalyzerFileReference>().ToList();
@@ -181,6 +223,27 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
         /// <summary>The files of the projects that a build of the solution leaves out.</summary>
         public IReadOnlySet<string> NotBuilt { get; }
+
+        /// <summary>Keeps what MSBuild said for the next daemon, when it was complete.</summary>
+        /// <param name="path">The solution.</param>
+        /// <param name="imports">Further files that MSBuild can have read.</param>
+        public void Save(string path, Dictionary<string, FileStamp> imports)
+        {
+            if (!DiskCache.IsOn || Problems.Count > 0)
+            {
+                return;
+            }
+
+            foreach (var (file, stamp) in _inputs)
+            {
+                imports[file] = stamp;
+            }
+
+            if (SavedSolution.Of(_workspace.CurrentSolution, imports, _sources, NotBuilt) is { } saved)
+            {
+                DiskCache.Write(SavedSolution.KeyOf(path), saved);
+            }
+        }
 
         /// <summary>What a build would also report, but not about a source file.</summary>
         public IEnumerable<string> BuildMessages => _messages.Distinct();
@@ -265,7 +328,8 @@ internal sealed class LoadedSolution(string path, DaemonLog log) : IDisposable
 
         public void Dispose() => _workspace.Dispose();
 
-        private static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>
+        /// <summary>How the files look. One that changed after the start counts as unknown.</summary>
+        public static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>
             files.Distinct().ToDictionary(
                 f => f,
                 f => FileStamp.Of(f) is var stamp && stamp.Modified >= started ? new FileStamp(stamp.Modified, -1) : stamp);

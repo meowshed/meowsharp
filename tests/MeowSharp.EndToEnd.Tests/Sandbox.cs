@@ -37,6 +37,9 @@ internal sealed partial class Sandbox : IAsyncDisposable
 
     public string Root { get; }
 
+    /// <summary>Where the daemon keeps results, or `off`.</summary>
+    public string CacheDirectory { get; init; } = Directory.CreateTempSubdirectory("meowsharp-cache-").FullName;
+
     public string Read(string file) => File.ReadAllText(Path.Combine(Root, file));
 
     public void Write(string file, string text)
@@ -57,6 +60,7 @@ internal sealed partial class Sandbox : IAsyncDisposable
             {
                 ["MEOWSHARP_CHANNEL"] = _channel,
                 ["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}",
+                ["MEOWSHARP_CACHE"] = CacheDirectory,
             },
         }),
         cancellationToken: TestContext.Current.CancellationToken);
@@ -93,6 +97,7 @@ internal sealed partial class Sandbox : IAsyncDisposable
         };
         start.Environment["MEOWSHARP_CHANNEL"] = _channel;
         start.Environment["MEOWSHARP_IDLE_SECONDS"] = $"{_idleSeconds}";
+        start.Environment["MEOWSHARP_CACHE"] = CacheDirectory;
         return Process.Start(start)!;
     }
 
@@ -107,6 +112,10 @@ internal sealed partial class Sandbox : IAsyncDisposable
     {
         await MeowSharpAsync("stop");
         Directory.Delete(Root, recursive: true);
+        if (Directory.Exists(CacheDirectory))
+        {
+            Directory.Delete(CacheDirectory, recursive: true);
+        }
     }
 
     [GeneratedRegex(@"^daemon (\d+),", RegexOptions.Multiline)]

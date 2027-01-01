@@ -34,6 +34,11 @@ internal static class DaemonLauncher
             start.Environment[JournalVariable] = Path.GetFullPath(journal);
         }
 
+        if (Environment.GetEnvironmentVariable(DaemonChannel.CacheVariable) is { Length: > 0 } cache && !DaemonChannel.IsCacheOff(cache))
+        {
+            start.Environment[DaemonChannel.CacheVariable] = Path.GetFullPath(cache);
+        }
+
         return start;
     }
 }
