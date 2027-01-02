@@ -54,8 +54,8 @@ internal static class CompileErrors
     {
         var node = model.SyntaxTree.GetRoot().FindNode(error.Location.SourceSpan, getInnermostNodeForTie: true);
 
-        // The name isn't a member: show the members with the most similar names.
-        if (error.Id is "CS1061" or "CS0117" && node is SimpleNameSyntax name)
+        // The name isn't a member: show the members with the most similar names. After `?.`, the error is at the dot too.
+        if (error.Id is "CS1061" or "CS0117" && ((node as MemberBindingExpressionSyntax)?.Name ?? node as SimpleNameSyntax) is { } name)
         {
             var receiver = name.Parent switch
             {

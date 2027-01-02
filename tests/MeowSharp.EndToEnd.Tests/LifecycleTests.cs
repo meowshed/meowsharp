@@ -66,9 +66,12 @@ public sealed class LifecycleTests
             thread.Join();
             """);
         var next = await sandbox.RunCodeAsync("1");
-        var log = await File.ReadAllTextAsync(
+
+        // The daemon still writes to it, which a reader has to allow on Windows.
+        using var file = new StreamReader(new FileStream(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meowsharp", $"{sandbox.Channel}.log"),
-            TestContext.Current.CancellationToken);
+            FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        var log = await file.ReadToEndAsync(TestContext.Current.CancellationToken);
 
         Assert.Contains("ended before it answered: Unhandled exception. System.InvalidOperationException: planted", failed.Error, StringComparison.Ordinal);
         Assert.Equal("1", next.Output.Trim());

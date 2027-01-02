@@ -114,4 +114,14 @@ public sealed class NamedCodeTests
 
     private static async Task<string> TextAsync(Solution solution) =>
         (await solution.Projects.Single().Documents.Single().GetTextAsync(TestContext.Current.CancellationToken)).ToString();
+
+    [Fact]
+    public async Task A_type_in_several_places_cannot_be_written_as_one()
+    {
+        using var code = new TestCode(("a.cs", "partial class A { int x; }"), ("b.cs", "partial class A { int y; }"));
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => code.Named().RewriteAsync("A", "class A { }"));
+
+        Assert.StartsWith("A is declared in 2 places.", error.Message, StringComparison.Ordinal);
+    }
 }
