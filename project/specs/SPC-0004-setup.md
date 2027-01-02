@@ -34,12 +34,15 @@ full paths, so it needs no variables. When this copy moves, `install`
 has to run again.
 
 An entry that starts MeowSharp in the same way is replaced or removed.
-Any other entry with this name, or one with more settings, stays unless
-`--force` is given.
+Any other entry with this name stays unless `--force` is given, and so
+does one with more settings, such as a time limit, and a disabled one.
+When the old entry is removed and the new one can't be added, the answer
+shows the old one.
 
 opencode has no command that removes a server. The entry is cut out of
 its settings as text, so comments stay. The object around it stays too,
-even when it is empty.
+even when it is empty. opencode reads two files, and the entry goes from
+both.
 
 ### The skill
 
@@ -47,12 +50,13 @@ The skill is copied to `skills/meowsharp` of Claude Code and opencode,
 and to `~/.agents/skills/meowsharp` for Codex. A list of hashes in the
 copy tells whether somebody changed it since. A changed skill, and one
 that `install` didn't make, stay unless `--force` is given or the text
-is that of this build.
+is that of this build. A link counts as changed, and what it leads to is
+never written or deleted.
 
 ### The doctor
 
 `doctor` lists the SDKs of the `dotnet` that runs it and starts the
 daemon. For each agent, it starts the server with the command from the
-agent's settings, looks for the tool, and compares the skill with that
-of this build. It says which command repairs a problem. It changes
-nothing.
+agent's settings unless it is disabled, looks for the tool, and compares
+the skill with that of this build. It says which command repairs a
+problem. It changes nothing.

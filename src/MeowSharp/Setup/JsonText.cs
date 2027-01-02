@@ -3,17 +3,44 @@
 
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace MeowSharp.Setup;
 
 /// <summary>Edits JSON as text, so that the comments and the layout of its owner stay.</summary>
 internal static class JsonText
 {
+    private const char Mark = '\uFEFF';
+
+    private static readonly JsonDocumentOptions WithComments = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+
+    /// <summary>The object at a path, or null when there is none.</summary>
+    /// <param name="text">JSON, also with comments and commas at the end.</param>
+    /// <param name="path">The names from the outermost object to the property.</param>
+    /// <exception cref="IOException">The text isn't JSON, or has a name twice.</exception>
+    public static JsonObject? Get(string text, params IEnumerable<string> path)
+    {
+        try
+        {
+            var root = JsonNode.Parse(text.TrimStart(Mark), null, WithComments);
+            return path.Aggregate(root, (node, name) => (node as JsonObject)?[name]) as JsonObject;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException)
+        {
+            throw new IOException($"The settings aren't valid JSON: {e.Message}", e);
+        }
+    }
+
     /// <summary>The text without one property, or the same text when it isn't there.</summary>
     /// <param name="text">JSON, also with comments and commas at the end.</param>
     /// <param name="path">The names from the outermost object to the property.</param>
     public static string Remove(string text, IReadOnlyList<string> path)
     {
+        if (text.StartsWith(Mark))
+        {
+            return Mark + Remove(text[1..], path);
+        }
+
         var bytes = Encoding.UTF8.GetBytes(text);
         if (Find(bytes, path) is not var (start, end))
         {
@@ -26,14 +53,21 @@ internal static class JsonText
             end = comma + 1;
         }
 
-        // The rest of the line before it, when it is alone there.
+        // Its line goes too when nothing else is there. What follows on the line must not end up in a comment before it.
+        var rest = end;
+        while (rest < bytes.Length && bytes[rest] is (byte)' ' or (byte)'\t' or (byte)'\r')
+        {
+            rest++;
+        }
+
+        var isLineEnd = rest == bytes.Length || bytes[rest] == '\n';
         var line = start;
         while (line > 0 && bytes[line - 1] is (byte)' ' or (byte)'\t')
         {
             line--;
         }
 
-        if (line > 0 && bytes[line - 1] == '\n')
+        if (isLineEnd && line > 0 && bytes[line - 1] == '\n')
         {
             start = line - 1;
             start -= start > 0 && bytes[start - 1] == '\r' ? 1 : 0;

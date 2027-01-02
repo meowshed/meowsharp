@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Text.Json;
 using ModelContextProtocol.Client;
 
 namespace MeowSharp.Setup;
@@ -16,9 +15,9 @@ internal static class SetupCommand
         ForEachAsync(agents, async agent =>
         {
             var entry = await agent.ReadAsync(cancellationToken).ConfigureAwait(false);
-            var skill = new InstalledSkill(agent.SkillsDirectory);
+            var skill = new InstalledSkill(agent.SkillsDirectory, InstalledSkill.OfThisBuild);
             var server = entry is null ? "added"
-                : entry.IsSameAs(ServerEntry.Own) ? "already there"
+                : entry.IsSameAs(ServerEntry.Own) && entry.IsEnabled ? "already there"
                 : entry.IsInstalled || force ? "replaced"
                 : null;
             if (server is "replaced")
@@ -28,7 +27,14 @@ internal static class SetupCommand
 
             if (server is "added" or "replaced")
             {
-                await agent.AddAsync(ServerEntry.Own, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await agent.AddAsync(ServerEntry.Own, cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException e) when (server is "replaced")
+                {
+                    throw new IOException($"{e.Message}\n    The old server is already removed. It was: {entry!.Text}", e);
+                }
             }
 
             var state = skill.State;
@@ -41,7 +47,7 @@ internal static class SetupCommand
             return
             [
                 server is null
-                    ? new Result(false, $"server kept, because you set it up differently: {string.Join(' ', entry!.Command)}")
+                    ? new Result(false, Kept(entry!))
                     : new Result(true, $"server {server}"),
                 isKept
                     ? new Result(false, $"skill kept, because it was changed: {skill.Directory}")
@@ -59,7 +65,7 @@ internal static class SetupCommand
         ForEachAsync(agents, async agent =>
         {
             var entry = await agent.ReadAsync(cancellationToken).ConfigureAwait(false);
-            var skill = new InstalledSkill(agent.SkillsDirectory);
+            var skill = new InstalledSkill(agent.SkillsDirectory, InstalledSkill.OfThisBuild);
             var removesServer = entry is not null && (entry.IsInstalled || force);
             if (removesServer)
             {
@@ -77,7 +83,7 @@ internal static class SetupCommand
             [
                 removesServer ? new Result(true, "server removed")
                     : entry is null ? new Result(true, "no server")
-                    : new Result(false, $"server kept, because you set it up differently: {string.Join(' ', entry.Command)}"),
+                    : new Result(false, Kept(entry)),
                 removesSkill ? new Result(true, "skill removed")
                     : state == SkillState.Missing ? new Result(true, "no skill")
                     : new Result(false, $"skill kept, because it was changed or not installed by this command: {skill.Directory}"),
@@ -103,7 +109,7 @@ internal static class SetupCommand
         return await ForEachAsync(agents, async agent =>
         [
             await CheckServerAsync(agent, cancellationToken).ConfigureAwait(false),
-            new InstalledSkill(agent.SkillsDirectory) is var skill && skill.State is var state && state == SkillState.Current
+            new InstalledSkill(agent.SkillsDirectory, InstalledSkill.OfThisBuild) is var skill && skill.State is var state && state == SkillState.Current
                 ? new Result(true, "the skill is that of this build")
                 : new Result(false, state switch
                 {
@@ -114,11 +120,24 @@ internal static class SetupCommand
         ]).ConfigureAwait(false) && hasSdk && daemon;
     }
 
+    private static string Kept(ServerEntry entry) =>
+        $"server kept, because you {(entry.IsEnabled ? "set it up differently" : "disabled it")}: {entry.Text}";
+
     private static async Task<Result> CheckServerAsync(CodingAgent agent, CancellationToken cancellationToken)
     {
         if (await agent.ReadAsync(cancellationToken).ConfigureAwait(false) is not { } entry)
         {
             return new Result(false, $"there is no server. Run `meowsharp install {agent.Id}`.");
+        }
+
+        if (!entry.IsEnabled)
+        {
+            return new Result(false, $"the server is disabled: {entry.Text}");
+        }
+
+        if (entry.Command.Count == 0)
+        {
+            return new Result(false, $"the server has no command: {entry.Text}");
         }
 
         var command = string.Join(' ', entry.Command);
@@ -164,7 +183,7 @@ internal static class SetupCommand
             {
                 results = await work(agent).ConfigureAwait(false);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 results = [new Result(false, e.Message)];
                 advice = null;
