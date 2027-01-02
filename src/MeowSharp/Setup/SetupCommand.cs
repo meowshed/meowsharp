@@ -145,7 +145,7 @@ internal static class SetupCommand
         limit.CancelAfter(StartLimit);
         try
         {
-            var transport = new StdioClientTransport(new StdioClientTransportOptions { Command = entry.Command[0], Arguments = [.. entry.Command.Skip(1)] });
+            var transport = new StdioClientTransport(new StdioClientTransportOptions { Command = entry.Command[0], Arguments = [.. entry.Command.Skip(1)], EnvironmentVariables = entry.Environment.ToDictionary(v => v.Key, string? (v) => v.Value) });
             await using var client = await McpClient.CreateAsync(transport, cancellationToken: limit.Token).ConfigureAwait(false);
             var tools = await client.ListToolsAsync(cancellationToken: limit.Token).ConfigureAwait(false);
             return tools.All(t => t.Name != "csharp") ? new Result(false, $"the server has no tool `csharp`: {command}")

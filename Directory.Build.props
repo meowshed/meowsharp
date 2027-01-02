@@ -12,6 +12,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- A release gets its version from the tag. -->
+    <Version>0.0.0-dev</Version>
     <Deterministic>true</Deterministic>
     <Authors>MeowSharp Development Team</Authors>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>

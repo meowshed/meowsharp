@@ -17,6 +17,12 @@ jobs:
     with:
       systems: '["ubuntu-24.04", "macos-15", "windows-2025"]'
 
+  package:
+    name: Package
+    uses: ./.github/workflows/package.yml
+    with:
+      systems: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-24.04

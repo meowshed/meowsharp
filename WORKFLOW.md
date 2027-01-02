@@ -145,5 +145,35 @@ may break the MCP tool, the script API, or the command line only with an
 entry under a `### Breaking` heading in its `CHANGELOG.md` section.
 
 Each release has a milestone named after its tag. Close or move its open
-issues before tagging. The publishing workflow is designed in an issue
-when there is something to publish.
+issues before tagging.
+
+[`release.yml`](.github/workflows/release.yml) releases a tag. It tests
+on Linux, macOS, and Windows, makes the package, installs and uses it on
+each of them, waits for the approval of a maintainer, and then publishes
+the package to NuGet and the notes to GitHub.
+
+1. Start the workflow by hand with the version. This dry run does
+   everything except the publication:
+   `gh workflow run release.yml -f version=0.0.1-pre-alpha`.
+2. In a pull request, rename `Unreleased` in `CHANGELOG.md` to
+   `[0.0.1-pre-alpha] - <date>` and start a new `Unreleased` above it.
+3. After the merge, tag that commit of `main` and push the tag:
+   `git tag -s v0.0.1-pre-alpha -m v0.0.1-pre-alpha`, then
+   `git push origin v0.0.1-pre-alpha`.
+4. Read the notes in the summary of the run and approve the deployment.
+5. Install the published package on a machine and run
+   `meowsharp doctor`.
+
+NuGet never takes a version back, it only hides one. When a published
+release is broken, unlist it and release the next number.
+
+A maintainer sets this up once:
+
+- On nuget.org, a trusted publishing policy for the owner `meowshed`,
+  the repository `meowsharp`, the workflow `release.yml`, and the
+  environment `nuget`. There is no long-lived key.
+- In the repository, the environment `nuget` with maintainers as
+  required reviewers and only tags `v*` allowed, and the variable
+  `NUGET_USER` with the name of the NuGet account. Without the
+  environment, GitHub makes one that needs no approval, so set it up
+  before the first tag.

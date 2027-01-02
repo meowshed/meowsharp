@@ -49,6 +49,13 @@ run = [
   "dotnet publish src/MeowSharp -c Release -o artifacts/dogfood",
 ]
 
+[tasks.package]
+description = "Make the .NET tool in artifacts/package, then install and use it in a temporary directory"
+run = [
+  "dotnet pack src/MeowSharp -c Release -o artifacts/package",
+  "tools/try-package.sh artifacts/package 0.0.0-dev",
+]
+
 [tasks.fmt]
 description = "Format C# code and add missing license headers"
 run = "dotnet format MeowSharp.slnx"

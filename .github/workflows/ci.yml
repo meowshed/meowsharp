@@ -29,9 +29,15 @@ jobs:
     with:
       systems: '["ubuntu-24.04"]'
 
+  package:
+    name: Package
+    uses: ./.github/workflows/package.yml
+    with:
+      systems: '["ubuntu-24.04"]'
+
   ci:
     name: CI
-    needs: [policies, build-and-test]
+    needs: [policies, build-and-test, package]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

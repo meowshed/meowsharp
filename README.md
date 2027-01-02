@@ -15,8 +15,14 @@ Read the [vision](project/vision.md) for where it is going, and
 
 ## Set up
 
-MeowSharp has no release yet, so build it from source with the .NET SDK
-of version 11:
+MeowSharp needs the .NET SDK of version 11. It will be a .NET tool:
+
+```sh
+dotnet tool install --global MeowSharp --prerelease
+meowsharp install
+```
+
+There is no release yet, so build it from source until then:
 
 ```sh
 dotnet publish src/MeowSharp -c Release -o ~/.local/share/meowsharp-app
@@ -28,6 +34,11 @@ and opencode, whichever it finds. Name an agent to connect only that
 one. `uninstall` removes what it added, and `doctor` finds out why
 something doesn't work. None of them touches what you changed yourself,
 unless you add `--force`.
+
+After `dotnet tool update`, restart your agents, and run
+`meowsharp install` again to update the skill. On Windows, close the
+agents and run `meowsharp stop` before the update, because it can't
+replace a program that runs.
 
 ## Use
 

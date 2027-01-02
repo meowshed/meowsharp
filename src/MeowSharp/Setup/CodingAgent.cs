@@ -53,7 +53,7 @@ internal abstract class CodingAgent(string id, string title)
         }
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
-            Programs.ExpectAsync(Program, ["mcp", "add", "--scope", "user", ServerEntry.Name, "--", .. entry.Command], cancellationToken);
+            Programs.ExpectAsync(Program, ["mcp", "add", "--scope", "user", ServerEntry.Name, .. entry.ToArguments()], cancellationToken);
 
         public override Task RemoveAsync(CancellationToken cancellationToken) =>
             Programs.ExpectAsync(Program, ["mcp", "remove", "--scope", "user", ServerEntry.Name], cancellationToken);
@@ -76,7 +76,7 @@ internal abstract class CodingAgent(string id, string title)
         }
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
-            Programs.ExpectAsync(Program, ["mcp", "add", ServerEntry.Name, "--", .. entry.Command], cancellationToken);
+            Programs.ExpectAsync(Program, ["mcp", "add", ServerEntry.Name, .. entry.ToArguments()], cancellationToken);
 
         public override Task RemoveAsync(CancellationToken cancellationToken) =>
             Programs.ExpectAsync(Program, ["mcp", "remove", ServerEntry.Name], cancellationToken);
@@ -95,7 +95,7 @@ internal abstract class CodingAgent(string id, string title)
             (await FindAsync(cancellationToken).ConfigureAwait(false)).Select(f => f.Entry).OrderBy(e => e.IsInstalled).FirstOrDefault();
 
         public override Task AddAsync(ServerEntry entry, CancellationToken cancellationToken) =>
-            Programs.ExpectAsync(Program, ["mcp", "add", "--global", ServerEntry.Name, "--", .. entry.Command], cancellationToken);
+            Programs.ExpectAsync(Program, ["mcp", "add", "--global", ServerEntry.Name, .. entry.ToArguments()], cancellationToken);
 
         // opencode has no command for this. It reads both files, so an entry in either one counts.
         public override async Task RemoveAsync(CancellationToken cancellationToken)

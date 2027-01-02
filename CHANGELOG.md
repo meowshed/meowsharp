@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- MeowSharp is a .NET tool, and `meowsharp --version` shows its version.
 - `meowsharp install` connects the MCP server and the skill to Claude
   Code, Codex, and opencode, `uninstall` removes them, and `doctor`
   finds what is wrong.
