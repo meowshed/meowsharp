@@ -65,4 +65,20 @@ public sealed class SolutionEditsTests
 
         Assert.Equal([0xEF, 0xBB, 0xBF, .. "class B;"u8], await File.ReadAllBytesAsync(code.PathOf("a.cs"), TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task A_file_that_two_target_frameworks_changed_differently_is_refused()
+    {
+        using var code = new TestCode(["App(a)", "App(b)"], ("a.cs", "class A;"));
+        var changed = code.Solution;
+        foreach (var id in code.Solution.GetDocumentIdsWithFilePath(code.PathOf("a.cs")))
+        {
+            changed = changed.WithDocumentText(id, SourceText.From($"class {(id.ProjectId == code.Solution.ProjectIds[0] ? "B" : "C")};"));
+        }
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => code.WriteAsync(changed));
+
+        Assert.Contains("changed differently", error.Message, StringComparison.Ordinal);
+        Assert.Equal("class A;", code.Read("a.cs"));
+    }
 }

@@ -147,4 +147,17 @@ public sealed class SessionTests
         Assert.Equal(1, outcome.ExitCode);
         Assert.Contains(expected, outcome.Error, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Without_a_session_nothing_is_remembered()
+    {
+        await using var sandbox = new Sandbox();
+        string[] run = [Path.Combine(AppContext.BaseDirectory, "meowsharp.dll"), "run", "--path", Path.Combine(sandbox.Root, "App")];
+
+        var first = await sandbox.RunAsync("dotnet", run, "var n = 1; n");
+        var second = await sandbox.RunAsync("dotnet", run, "n");
+
+        Assert.Equal("1", first.Output.Trim());
+        Assert.Contains("CS0103", second.Error, StringComparison.Ordinal);
+    }
 }

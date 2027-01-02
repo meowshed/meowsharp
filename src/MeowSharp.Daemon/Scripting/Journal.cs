@@ -32,7 +32,14 @@ internal sealed class Journal(string path)
         });
         lock (_gate)
         {
-            File.AppendAllText(path, line + "\n");
+            try
+            {
+                File.AppendAllText(path, line + "\n");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The code has already run, and its answer is worth more than this record.
+            }
         }
     }
 }

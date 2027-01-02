@@ -19,6 +19,7 @@ public sealed class ReferenceTests
             IEnumerator IEnumerable.GetEnumerator() => null;
         }
         class Row { public int Length => 1; public int this[int i] => i; public Row Slice(int from, int count) => this; }
+        class Box { public int F; }
         class Pair { public void Deconstruct(out int a, out int b) { a = b = 0; } }
         record Order(int Id, string Name);
 
@@ -35,6 +36,7 @@ public sealed class ReferenceTests
     [InlineData("int M(Row r) => r[1];", "Row.Item(System.Int32):Read")]
     [InlineData("bool M(Row r) => r is [1, .. var rest];", "Row.Item(System.Int32):Read Row.Length:Read Row.Slice(System.Int32,System.Int32):Call")]
     [InlineData("bool M(Pair p) => p is (1, 2);", "Pair.Deconstruct(System.Int32@,System.Int32@):Call")]
+    [InlineData("void M(List<Pair> p) { foreach (var (a, b) in p) { } }", "Pair.Deconstruct(System.Int32@,System.Int32@):Call")]
     public async Task It_sees_what_the_code_uses_without_a_name(string member, string expected)
     {
         using var code = new TestCode(("a.cs", $"{Parts}class User {{ {member} }}"));
@@ -44,6 +46,23 @@ public sealed class ReferenceTests
             .Select(r => $"{r.To.Id[2..]}:{r.Kind}").Distinct().Order(StringComparer.Ordinal);
 
         Assert.Equal(expected, string.Join(' ', found));
+    }
+
+    [Theory]
+    [InlineData("_ = b.F", ReferenceKind.Read)]
+    [InlineData("b.F = 1", ReferenceKind.Write)]
+    [InlineData("(b.F, _) = (1, 2)", ReferenceKind.Write)]
+    [InlineData("int.TryParse(\"1\", out b.F)", ReferenceKind.Write)]
+    [InlineData("b.F += 1", ReferenceKind.ReadWrite)]
+    [InlineData("b.F++", ReferenceKind.ReadWrite)]
+    [InlineData("--b.F", ReferenceKind.ReadWrite)]
+    [InlineData("Interlocked.Increment(ref b.F)", ReferenceKind.ReadWrite)]
+    [InlineData("_ = nameof(b.F)", ReferenceKind.Name)]
+    public async Task It_tells_how_a_field_is_used(string statement, ReferenceKind expected)
+    {
+        using var code = new TestCode(("a.cs", $"using System.Threading; class Box {{ public int F; }} class User {{ void M(Box b) {{ {statement}; }} }}"));
+
+        Assert.Equal([expected], (await IndexAsync(code)).To(new SymbolName("App", "F:Box.F")).Select(r => r.Kind));
     }
 
     [Fact]

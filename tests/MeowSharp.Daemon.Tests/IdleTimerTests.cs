@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
-using MeowSharp.Daemon;
-
-namespace MeowSharp.EndToEnd.Tests;
+namespace MeowSharp.Daemon.Tests;
 
 public sealed class IdleTimerTests
 {

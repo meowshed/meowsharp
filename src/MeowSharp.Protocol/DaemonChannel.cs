@@ -23,7 +23,7 @@ public static class DaemonChannel
     /// <summary>The name that separates this daemon from those of other users and builds.</summary>
     public static string Name { get; } = Environment.GetEnvironmentVariable(NameVariable) is { Length: > 0 } name
         ? name
-        : DefaultName();
+        : NameOf(AppContext.BaseDirectory);
 
     /// <summary>The pipe on which the daemon listens.</summary>
     /// <remarks>
@@ -69,14 +69,16 @@ public static class DaemonChannel
     /// <param name="value">The value.</param>
     public static bool IsCacheOff(string value) => string.Equals(value, "off", StringComparison.OrdinalIgnoreCase);
 
-    private static string DefaultName()
+    /// <summary>The name for the build of MeowSharp in a directory.</summary>
+    /// <param name="directory">Where its assemblies are.</param>
+    internal static string NameOf(string directory)
     {
         // Each compilation gives a module another ID, so a client never talks to a daemon with other code. They are
         // read from the files, because a client doesn't load the daemon's.
-        var build = string.Join('\n', Directory.EnumerateFiles(AppContext.BaseDirectory, "MeowSharp*.dll", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive })
+        var build = string.Join('\n', Directory.EnumerateFiles(directory, "MeowSharp*.dll", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive })
             .Order(StringComparer.Ordinal)
             .Select(ModuleIdOf));
-        var key = $"{Environment.UserDomainName}\n{Environment.UserName}\n{AppContext.BaseDirectory}\n{build}";
+        var key = $"{Environment.UserDomainName}\n{Environment.UserName}\n{directory}\n{build}";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..HashLength];
     }
 
