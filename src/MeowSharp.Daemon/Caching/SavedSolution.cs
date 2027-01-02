@@ -41,11 +41,13 @@ internal sealed record SavedProject(
 /// <summary>What MSBuild said about a solution, and the files that it read for that.</summary>
 /// <param name="Inputs">The files that decide what the solution consists of, and how they looked.</param>
 /// <param name="Sources">The C# files below the directories of the projects.</param>
+/// <param name="Others">The other files that <see cref="ProjectScan"/> lists.</param>
 /// <param name="NotBuilt">The projects that a build of the solution leaves out.</param>
 /// <param name="Projects">The projects.</param>
 internal sealed record SavedSolution(
     Dictionary<string, FileStamp> Inputs,
     HashSet<string> Sources,
+    HashSet<string> Others,
     HashSet<string> NotBuilt,
     IReadOnlyList<SavedProject> Projects)
 {
@@ -85,10 +87,10 @@ internal sealed record SavedSolution(
 
     /// <summary>The solution in a form that can be stored, or null when a part of it can't.</summary>
     public static SavedSolution? Of(
-        Solution solution, Dictionary<string, FileStamp> inputs, HashSet<string> sources, IReadOnlySet<string> notBuilt)
+        Solution solution, Dictionary<string, FileStamp> inputs, HashSet<string> sources, HashSet<string> others, IReadOnlySet<string> notBuilt)
     {
         var projects = solution.Projects.Select(Of).ToList();
-        return projects.Contains(null) ? null : new SavedSolution(inputs, sources, [.. notBuilt], projects!);
+        return projects.Contains(null) ? null : new SavedSolution(inputs, sources, others, [.. notBuilt], projects!);
     }
 
     /// <summary>Whether each file that MSBuild read still looks the same and every file of the solution exists.</summary>

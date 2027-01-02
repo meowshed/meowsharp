@@ -14,11 +14,7 @@ internal static class SolutionBuild
     /// <param name="cancellationToken">Cancels reading.</param>
     public static async Task<IReadOnlySet<string>> FindExcludedAsync(string path, CancellationToken cancellationToken)
     {
-        if (path.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase))
-        {
-            using var filter = JsonDocument.Parse(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false));
-            path = Combine(path, filter.RootElement.GetProperty("solution").GetProperty("path").GetString()!);
-        }
+        path = FilteredBy(path).FirstOrDefault(path);
 
         if (SolutionSerializers.GetSerializerByMoniker(path) is not { } serializer)
         {
@@ -33,6 +29,18 @@ internal static class SolutionBuild
             .Where(p => !p.GetProjectConfiguration(configuration, platform).Build)
             .Select(p => Combine(path, p.FilePath))
             .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The solution of a filter, or nothing when the path isn't a filter.</summary>
+    public static IEnumerable<string> FilteredBy(string path)
+    {
+        if (!path.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        using var filter = JsonDocument.Parse(File.ReadAllBytes(path));
+        return [Combine(path, filter.RootElement.GetProperty("solution").GetProperty("path").GetString()!)];
     }
 
     private static string Prefer(IReadOnlyList<string> existing, params string[] preferred) =>

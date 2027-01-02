@@ -88,13 +88,23 @@ files change at once.
   file, if they take every C# file below their directory. They do when
   neither the project file nor a shared file names `Compile` items or
   their defaults, and the files loaded before were all of them.
-- When these projects have other rules, or a project file, a shared
-  MSBuild file, or the result of a restore changed, it loads the whole
-  solution again.
+- When these projects have other rules, it loads the whole solution
+  again. It also does when a project file, a shared MSBuild file, the
+  result of a restore, or an assembly or analyzer that a project refers
+  to changed, or when a loaded file that isn't C# is gone.
+- The same happens when an `.editorconfig` or a file for a pattern of
+  `AdditionalFiles` or the Razor SDK comes or goes. For a pattern of
+  `Compile` or `AdditionalFiles` outside of the project, it looks where
+  the pattern starts.
+
+A file that comes while the solution loads is taken in at the next
+request. Directories named `bin` and `obj` next to a project or in
+`artifacts` are build output and left out. So are `node_modules`,
+`TestResults`, hidden directories, and those that can't be read.
 
 A change of an imported MSBuild file with an unusual name isn't noticed.
 A rule in it that leaves out only files that don't exist yet isn't
-noticed either.
+noticed either. Nor is a pattern that gets its start from a property.
 
 ### Cache
 
@@ -115,10 +125,11 @@ repository isn't noticed.
 
 The diagnostics of each project are kept too, under a name made from the
 content of its files, its settings, its references and analyzers, and
-the same of every project it depends on. They aren't kept when an
-analyzer failed, or when a reference or an analyzer changed after the
-daemon started. A diagnostic from the cache has its final message and no
-format, and one in generated code has no syntax tree.
+the same of every project it depends on. An assembly counts by the ID
+that the compiler gave it. They aren't kept when an analyzer failed or
+changed after the daemon started. A diagnostic from the cache has its
+final message and no format, and one in generated code has no syntax
+tree.
 
 Each entry has a checksum, and a damaged one is ignored. Entries that
 weren't used for 30 days are deleted, and the oldest ones above 2 GB.
@@ -128,11 +139,13 @@ with `off`.
 ### Incomplete solutions
 
 An answer lists the failures that MSBuild reports, projects without
-references or without a restore, and projects in another language. A
-warning of NuGet isn't one of them, although Roslyn calls it a failure.
-Any other warning of MSBuild is listed, because Roslyn doesn't tell it
-from an error. An additional file that a project lists twice isn't a
-problem, because no code is missing.
+references or without a restore, packages that a project file names and
+the last restore didn't bring, and projects in another language. A
+package with a condition or in a shared file isn't checked. A warning of
+NuGet isn't one of them, although Roslyn calls it a failure. Any other
+warning of MSBuild is listed, because Roslyn doesn't tell it from an
+error. An additional file that a project lists twice isn't a problem,
+because no code is missing.
 
 The same problem of several projects is one line that names them. A
 session gets each problem in full once, and then one short line in every
