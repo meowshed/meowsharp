@@ -65,17 +65,16 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
                 _version++;
             }
 
-            var updated = false;
-            if (_state is null || !_state.TryUpdateFiles(out updated))
+            if (_state is null || await _state.TryUpdateAsync(cancellationToken).ConfigureAwait(false) is not { } changed)
             {
                 var previous = _state;
                 _state = await LoadAsync(cancellationToken).ConfigureAwait(false);
                 _loads++;
                 _version++;
                 previous?.Dispose();
+                await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false);
             }
-
-            if (await _state.ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false) || updated)
+            else if (changed)
             {
                 _version++;
             }
@@ -133,7 +132,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
         try
         {
             saved.Open(workspace, Path);
-            var state = new State(Path, workspace, DateTime.UtcNow, [], saved.NotBuilt, saved);
+            var state = new State(Path, workspace, DateTime.UtcNow, [], saved.NotBuilt, saved, earlier: null);
             log.Write($"Opened {Path} from the cache in {watch.ElapsedMilliseconds} ms.");
             return state;
         }
@@ -150,7 +149,8 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
         var watch = Stopwatch.StartNew();
 
         // Noted before the load, so that a change during it makes the entry on disk useless.
-        var imports = DiskCache.IsOn ? State.Stamps(SourceFiles.ImportsAround(Path), DateTime.UtcNow) : [];
+        var imports = DiskCache.IsOn ? SourceFiles.ImportsAround(Path).ToDictionary(f => f, FileStamp.Of) : [];
+        var earlier = SourceFiles.Under([System.IO.Path.GetDirectoryName(Path)!], f => ProjectScan.IsSource(f.Name));
         var workspace = MSBuildWorkspace.Create();
         var problems = new ConcurrentQueue<string>();
         using var failures = workspace.RegisterWorkspaceFailedHandler(e => problems.Enqueue(e.Diagnostic.Message));
@@ -168,7 +168,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
             }
 
             var notBuilt = await SolutionBuild.FindExcludedAsync(Path, cancellationToken).ConfigureAwait(false);
-            var state = new State(Path, workspace, started, problems, notBuilt);
+            var state = new State(Path, workspace, started, problems, notBuilt, saved: null, earlier);
             state.Save(Path, imports);
             log.Write($"Loaded {Path} in {watch.ElapsedMilliseconds} ms, {state.Problems.Count} problem(s).");
             return state;
@@ -183,11 +183,14 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
     /// <summary>What one load produced, and what the disk looked like then.</summary>
     private sealed class State : IDisposable
     {
+        private static readonly FileStamp Unread = new(default, -1);
+
         private readonly Workspace _workspace;
         private readonly Dictionary<string, FileStamp> _inputs;
         private readonly Dictionary<string, FileStamp> _texts;
+        private readonly ProjectScan _scan;
+        private readonly HashSet<string> _others;
         private HashSet<string> _sources;
-        private readonly string[] _directories;
         private readonly ConcurrentQueue<string> _messages = [];
 
         public State(
@@ -196,15 +199,24 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
             DateTime started,
             IEnumerable<string> failures,
             IReadOnlySet<string> notBuilt,
-            SavedSolution? saved = null)
+            SavedSolution? saved,
+            HashSet<string>? earlier)
         {
             NotBuilt = notBuilt;
             _workspace = workspace;
             (var complete, var missing) = RemoveMissingAnalyzers(workspace.CurrentSolution);
             Solution = new LocalAnalyzers().Use(complete, System.IO.Path.GetDirectoryName(path)!);
             var projectFiles = Solution.Projects.Select(p => p.FilePath).OfType<string>().Distinct().ToList();
-            _directories = [.. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct()];
-            _sources = saved?.Sources ?? SourceFiles.CSharpUnder(_directories);
+            _scan = new ProjectScan(Solution);
+            (_sources, _others) = saved is null ? _scan.List() : (saved.Sources, saved.Others);
+            if (earlier is not null)
+            {
+                // What came during the load can be unknown to MSBuild. Left out here, it is new at the next request.
+                var loaded = Solution.Projects.SelectMany(p => p.TextDocuments()).Select(d => d.FilePath).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                var root = System.IO.Path.GetDirectoryName(path) + System.IO.Path.DirectorySeparatorChar;
+                _sources.RemoveWhere(f => !loaded.Contains(f) && ((f.StartsWith(root, StringComparison.Ordinal) && !earlier.Contains(f)) || IsSince(f, started)));
+                _others.RemoveWhere(f => !loaded.Contains(f) && IsSince(f, started));
+            }
 
             var assets = Solution.Projects.SelectMany(PossibleAssetsFiles).Distinct().ToList();
             var analyzers = Solution.Projects.SelectMany(p => p.AnalyzerReferences).OfType<AnalyzerFileReference>().ToList();
@@ -221,13 +233,18 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
                 };
             }
 
-            _inputs = Stamps([path, .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. missing.SelectMany(m => m), .. _directories.SelectMany(SourceFiles.SharedInputsAbove)],
+            var assemblies = Solution.Projects.SelectMany(p => p.MetadataReferences).OfType<PortableExecutableReference>().Select(r => r.FilePath).OfType<string>();
+            _inputs = Stamps(
+                [
+                    path, .. SolutionBuild.FilteredBy(path), .. projectFiles, .. assets, .. analyzers.Select(a => a.FullPath), .. assemblies, .. missing.SelectMany(m => m),
+                    .. projectFiles.Select(f => System.IO.Path.GetDirectoryName(f)!).Distinct().SelectMany(SourceFiles.SharedInputsAbove),
+                ],
                 started);
 
             // Roslyn reads a text when something asks for it, which can be after the next change. The snapshot would
             // then show the future, so no text counts as read, and the first request reads them all.
             _texts = Solution.Projects.SelectMany(p => p.TextDocuments()).Select(d => d.FilePath).OfType<string>().Distinct()
-                .ToDictionary(f => f, _ => new FileStamp(default, -1));
+                .ToDictionary(f => f, _ => Unread);
 
             var built = Solution.Projects.Where(p => p.FilePath is null || !notBuilt.Contains(p.FilePath)).ToList();
             var restore = built
@@ -272,7 +289,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
                 imports[file] = stamp;
             }
 
-            if (SavedSolution.Of(_workspace.CurrentSolution, imports, _sources, NotBuilt) is { } saved)
+            if (SavedSolution.Of(_workspace.CurrentSolution, imports, _sources, _others, NotBuilt) is { } saved)
             {
                 DiskCache.Write(SavedSolution.KeyOf(path), saved);
             }
@@ -281,10 +298,20 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
         /// <summary>What a build would also report, but not about a source file.</summary>
         public IEnumerable<string> BuildMessages => _messages.Distinct();
 
-        /// <summary>Takes in the C# files that were added or removed.</summary>
-        /// <param name="changed">Whether there were any.</param>
-        /// <returns>False when the solution has to be loaded again.</returns>
-        public bool TryUpdateFiles(out bool changed)
+        /// <summary>Brings the solution up to date with the disk.</summary>
+        /// <returns>Whether anything was different, or null when the solution has to be loaded again.</returns>
+        public async Task<bool?> TryUpdateAsync(CancellationToken cancellationToken)
+        {
+            // A file that a project names is part of it even when it is missing, so only one that was there can be lost.
+            if (!TryUpdateFiles(out var changed) || _texts.Any(t => t.Value != Unread && !File.Exists(t.Key)))
+            {
+                return null;
+            }
+
+            return await ReadChangedTextsAsync(cancellationToken).ConfigureAwait(false) || changed;
+        }
+
+        private bool TryUpdateFiles(out bool changed)
         {
             changed = false;
             if (_inputs.Any(input => FileStamp.Of(input.Key) != input.Value))
@@ -292,7 +319,12 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
                 return false;
             }
 
-            var sources = SourceFiles.CSharpUnder(_directories);
+            var (sources, others) = _scan.List();
+            if (!others.SetEquals(_others))
+            {
+                return false;
+            }
+
             if (sources.SetEquals(_sources))
             {
                 return true;
@@ -310,7 +342,7 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
 
             foreach (var file in sources.Except(_sources))
             {
-                _texts[file] = new FileStamp(default, -1);
+                _texts[file] = Unread;
             }
 
             (Solution, _sources, changed) = (SnapshotMarker.Mark(updated), sources, true);
@@ -344,7 +376,6 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
                 foreach (var id in Solution.GetDocumentIdsWithFilePath(file))
                 {
                     Solution = Solution.WithText(id, text);
-
                 }
 
                 _texts[file] = stamp;
@@ -361,12 +392,18 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
 
         public void Dispose() => _workspace.Dispose();
 
-        /// <summary>How the files look. One that changed after the start counts as unknown.</summary>
-        public static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started) =>
-            files.Distinct().ToDictionary(
+        // How the files look. One that changed during the load counts as unknown. A time in the future says nothing.
+        private static Dictionary<string, FileStamp> Stamps(IEnumerable<string> files, DateTime started)
+        {
+            var now = DateTime.UtcNow;
+            return files.Distinct().ToDictionary(
                 f => f,
-                f => FileStamp.Of(f) is var stamp && stamp.Modified >= started ? new FileStamp(stamp.Modified, -1) : stamp);
+                f => FileStamp.Of(f) is var stamp && stamp.Modified >= started && stamp.Modified <= now ? new FileStamp(stamp.Modified, -1) : stamp);
+        }
 
+        // A file that is moved keeps its times, except for the one of its creation on some systems.
+        private static bool IsSince(string file, DateTime started) =>
+            new FileInfo(file) is var info && (info.LastWriteTimeUtc >= started || info.CreationTimeUtc >= started);
 
         // An additional file that a project lists twice is loaded, so no code is missing. The message names the project
         // and the file. Its words depend on the language of the system.
@@ -407,9 +444,13 @@ internal sealed class LoadedSolution(string path, DaemonLog log, TimeProvider ti
             {
                 yield return "Loaded without references. Run `dotnet restore`.";
             }
-            else if (!PossibleAssetsFiles(project).Any(File.Exists))
+            else if (PossibleAssetsFiles(project).FirstOrDefault(File.Exists) is not { } assets)
             {
                 yield return "Packages are not restored. Run `dotnet restore`.";
+            }
+            else if (project.FilePath is { } file && RestoredPackages.FindProblem(file, assets) is { } problem)
+            {
+                yield return problem;
             }
         }
 

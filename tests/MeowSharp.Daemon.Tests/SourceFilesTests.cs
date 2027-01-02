@@ -10,7 +10,7 @@ public sealed class SourceFilesTests
     {
         using var code = new TestCode(("obj/a.cs", ""), ("bin/a.cs", ""), ("Models/Obj/a.cs", ""), ("Reports/Artifacts/a.cs", ""), ("artifacts/obj/App/a.cs", ""));
 
-        var found = SourceFiles.CSharpUnder([code.Root]).Select(f => Path.GetRelativePath(code.Root, f).Replace('\\', '/'));
+        var found = SourceFiles.Under([code.Root], f => f.Extension == ".cs").Select(f => Path.GetRelativePath(code.Root, f).Replace('\\', '/'));
 
         Assert.Equal(["Models/Obj/a.cs", "Reports/Artifacts/a.cs"], found.Order(StringComparer.Ordinal));
         Assert.True(SourceFiles.IsBuildOutput(code.PathOf("obj/a.cs")));

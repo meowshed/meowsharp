@@ -31,7 +31,7 @@ internal static partial class DefaultItems
 
             var mine = added.Where(f => IsBelow(home, f)).ToList();
             var gone = removed.Where(f => IsBelow(home, f)).ToList();
-            var rules = RulesOf(file, home);
+            var rules = RulesOf(file);
             if (mine.Count == 0 && gone.Count == 0)
             {
                 // It can still take files from elsewhere. One that it names in full is loaded even when it is missing.
@@ -69,14 +69,15 @@ internal static partial class DefaultItems
 
     // What the project and the shared files above it say about C# files. Imports with other names aren't read, which is
     // why the files loaded before have to fit as well.
-    private static List<string> RulesOf(string project, string home) =>
-    [
-        .. SourceFiles.SharedInputsAbove(home).Append(project)
+    private static List<string> RulesOf(string project) => [.. TextsOf(project).SelectMany(f => Rule().Matches(f.Text).Select(m => m.Value))];
+
+    /// <summary>A project file and the shared files above it that say what the project consists of.</summary>
+    public static IEnumerable<(string File, string Text)> TextsOf(string project) =>
+        SourceFiles.SharedInputsAbove(Path.GetDirectoryName(project)!).Append(project)
             .Where(f => f.EndsWith("proj", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
                 || f.EndsWith(".targets", StringComparison.OrdinalIgnoreCase))
             .Where(File.Exists)
-            .SelectMany(f => Rule().Matches(File.ReadAllText(f)).Select(m => m.Value)),
-    ];
+            .Select(f => (f, File.ReadAllText(f)));
 
     private static bool TakesEverything(Project project, string file, string home, IReadOnlySet<string> existing)
     {

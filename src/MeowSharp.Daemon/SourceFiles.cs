@@ -25,6 +25,7 @@ internal readonly record struct FileStamp(DateTime Modified, long Length)
 /// <summary>Finds the files on disk that decide what a solution consists of.</summary>
 internal static class SourceFiles
 {
+    // They can have very many files. C# in there is part of a project only in theory.
     private static readonly HashSet<string> SkippedDirectories =
         new(StringComparer.OrdinalIgnoreCase) { "node_modules", "TestResults" };
 
@@ -63,7 +64,7 @@ internal static class SourceFiles
 
         var parent = Path.GetDirectoryName(directory);
         var isOutput = Path.GetFileName(parent) == "artifacts"
-            || (Directory.Exists(parent) && Directory.EnumerateFiles(parent, "*.*proj").Any());
+            || (parent is not null && EntriesOf(parent).Any(e => e is FileInfo && e.Extension.EndsWith("proj", StringComparison.OrdinalIgnoreCase)));
         if (isOutput)
         {
             OutputDirectories[directory] = true;
@@ -71,13 +72,6 @@ internal static class SourceFiles
 
         return isOutput;
     }
-
-    /// <summary>Every C# file under the directories, except in build output and hidden directories.</summary>
-    /// <remarks>
-    /// The project file decides which of them it compiles. This set only tells when to ask it again, so a file too
-    /// many costs a reload and never a wrong answer.
-    /// </remarks>
-    public static HashSet<string> CSharpUnder(IEnumerable<string> directories) => Under(directories, [".cs"]);
 
     /// <summary>Every file that MSBuild can import, in the repository of a path or else in its directory.</summary>
     public static HashSet<string> ImportsAround(string path)
@@ -93,28 +87,31 @@ internal static class SourceFiles
             }
         }
 
-        return Under([root], [".props", ".targets", ".projitems", ".user", ".slnx", ".sln", ".slnf"]);
+        return Under([root], f => f.Extension.ToUpperInvariant() is ".PROPS" or ".TARGETS" or ".PROJITEMS" or ".USER" or ".SLNX" or ".SLN" or ".SLNF");
     }
 
-    private static HashSet<string> Under(IEnumerable<string> directories, string[] extensions)
+    /// <summary>The files below directories, except in build output and hidden directories.</summary>
+    /// <param name="directories">Where to look, with everything below.</param>
+    /// <param name="isWanted">Whether a file counts.</param>
+    public static HashSet<string> Under(IEnumerable<string> directories, Predicate<FileInfo> isWanted)
     {
         var found = new HashSet<string>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Stack<string>(directories);
         while (pending.TryPop(out var directory))
         {
-            if (!visited.Add(directory) || !Directory.Exists(directory))
+            if (!visited.Add(directory))
             {
                 continue;
             }
 
-            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            foreach (var entry in EntriesOf(directory))
             {
-                if (entry is FileInfo)
+                if (entry is FileInfo file)
                 {
-                    if (extensions.Contains(entry.Extension, StringComparer.OrdinalIgnoreCase))
+                    if (isWanted(file))
                     {
-                        found.Add(entry.FullName);
+                        found.Add(file.FullName);
                     }
                 }
                 else if (entry.Name[0] != '.' && !SkippedDirectories.Contains(entry.Name) && entry.LinkTarget is null
@@ -126,6 +123,19 @@ internal static class SourceFiles
         }
 
         return found;
+    }
+
+    /// <summary>What a directory has. Nothing in one that can't be read or is gone, which a build can't read either.</summary>
+    public static IReadOnlyList<FileSystemInfo> EntriesOf(string directory)
+    {
+        try
+        {
+            return [.. new DirectoryInfo(directory).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true })];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
     }
 
     /// <summary>The places at or above a directory where a file would change how its projects are evaluated.</summary>

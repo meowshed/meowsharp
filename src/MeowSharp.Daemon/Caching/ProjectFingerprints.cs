@@ -54,12 +54,12 @@ internal sealed class ProjectFingerprints
 
         foreach (var reference in project.MetadataReferences)
         {
-            if ((reference as PortableExecutableReference)?.FilePath is not { } path || LookOf(path) is not { } look)
+            if ((reference as PortableExecutableReference)?.FilePath is not { } path || _files.GetOrAdd(path, _ => ContentOf((PortableExecutableReference)reference)) is not { } content)
             {
                 return null;
             }
 
-            parts.Add($"{look} {reference.Properties.EmbedInteropTypes} {Names(reference.Properties.Aliases)}");
+            parts.Add($"{content} {reference.Properties.EmbedInteropTypes} {Names(reference.Properties.Aliases)}");
         }
 
         foreach (var reference in project.AnalyzerReferences)
@@ -97,6 +97,21 @@ internal sealed class ProjectFingerprints
 
     private static string Names(System.Collections.Immutable.ImmutableArray<string> aliases) =>
         aliases.IsDefaultOrEmpty ? "" : string.Join(',', aliases);
+
+    // The disk can have another file by now, and this is about the one that was compiled. Each compilation has an ID.
+    private static string? ContentOf(PortableExecutableReference reference)
+    {
+        try
+        {
+            return reference.GetMetadata() is AssemblyMetadata assembly
+                ? string.Join(' ', assembly.GetModules().Select(m => $"{m.Name} {m.GetModuleVersionId()}"))
+                : null;
+        }
+        catch (Exception e) when (e is IOException or BadImageFormatException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     // This process can still use the old content of a file that changed after it started. Its results would then be
     // kept under the name of the new content.
