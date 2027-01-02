@@ -34,8 +34,10 @@ internal sealed class CSharpTool : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1);
     private readonly string _session = $"mcp-{Guid.NewGuid():N}";
+
+    // The solutions in which an earlier call ran, so that the session had something to lose.
+    private readonly HashSet<string> _used = new(StringComparer.Ordinal);
     private DaemonConnection? _daemon;
-    private bool _restarted;
 
     // The last input, if it didn't compile. Nothing of it ran, so it can be corrected and sent again.
     private (string Code, string Path)? _failed;
@@ -125,7 +127,6 @@ internal sealed class CSharpTool : IAsyncDisposable
             }
 
             var request = new RunRequest(Path.GetFullPath(path ?? "."), code, _session, reset, timeoutSeconds);
-            _restarted = false;
             _failed = null;
             var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response is RunResponse { Outcome: RunOutcome.CompileError })
@@ -133,13 +134,10 @@ internal sealed class CSharpTool : IAsyncDisposable
                 _failed = (code, request.Path);
             }
 
-            string[] restart = _restarted && !reset
-                ? ["NEW SESSION: the daemon had ended and was started again. Variables from earlier calls are gone."]
-                : [];
             return response switch
             {
-                RunResponse run => Result(string.Join('\n', [run.Text.TrimEnd(), .. run.Notes, .. restart]), run.Outcome != RunOutcome.Completed),
-                ErrorResponse error => Result(string.Join('\n', [error.Message, .. restart]), isError: true),
+                RunResponse run => Result(string.Join('\n', [run.Text.TrimEnd(), .. run.Notes, .. LossOf(run, reset)]), run.Outcome != RunOutcome.Completed),
+                ErrorResponse error => Result(error.Message, isError: true),
                 var other => throw new InvalidOperationException($"Unexpected answer {other.GetType().Name}."),
             };
         }
@@ -159,6 +157,11 @@ internal sealed class CSharpTool : IAsyncDisposable
         _gate.Dispose();
     }
 
+    private string[] LossOf(RunResponse run, bool reset) =>
+        !_used.Add(run.Solution) && run.IsNewSession && !reset
+            ? ["NEW SESSION: the earlier one was closed, and its variables are gone. It was unused for long, its code didn't stop, or the daemon ended."]
+            : [];
+
     private async Task<Response> SendAsync(Request request, CancellationToken cancellationToken)
     {
         var fresh = _daemon is null;
@@ -170,7 +173,6 @@ internal sealed class CSharpTool : IAsyncDisposable
         catch (RequestNotSentException) when (!fresh)
         {
             await CloseAsync().ConfigureAwait(false);
-            _restarted = true;
             return await SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch

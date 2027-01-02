@@ -50,7 +50,9 @@ internal sealed class DaemonServer(SolutionStore solutions, SessionStore session
 
                 idle.Connected();
                 connections.RemoveAll(c => c.IsCompleted);
-                connections.Add(ServeAsync(pipe, idle, stop));
+
+                // Work that starts without waiting would keep the next client waiting.
+                connections.Add(Task.Run(() => ServeAsync(pipe, idle, stop), CancellationToken.None));
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -101,6 +103,8 @@ internal sealed class DaemonServer(SolutionStore solutions, SessionStore session
             return request switch
             {
                 StatusRequest status => await solutions.StatusAsync(status.Path, cancellationToken).ConfigureAwait(false),
+                RunRequest { TimeoutSeconds: < 1 or > RunRequest.MaxTimeoutSeconds } =>
+                    new ErrorResponse($"The time limit has to be from 1 to {RunRequest.MaxTimeoutSeconds} seconds. Nothing ran."),
                 RunRequest run => await sessions.RunAsync(run, cancellationToken).ConfigureAwait(false),
                 CheckRequest check => await _check.RunAsync(check, cancellationToken).ConfigureAwait(false),
                 StopRequest => new StoppingResponse(),

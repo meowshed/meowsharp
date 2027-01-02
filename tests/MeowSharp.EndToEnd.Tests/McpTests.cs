@@ -44,6 +44,28 @@ public sealed class McpTests
     }
 
     [Fact]
+    public async Task A_session_that_was_closed_is_reported_while_the_daemon_runs()
+    {
+        await using var sandbox = new Sandbox();
+        await using var client = await sandbox.McpAsync();
+        await CallAsync(client, "var n = 1;");
+        await client.CallToolAsync(
+            "csharp",
+            new Dictionary<string, object?> { ["code"] = "await Task.Run(() => System.Threading.Thread.Sleep(20_000), CancellationToken.None); System.Threading.Thread.Sleep(20_000);", ["timeoutSeconds"] = 1 },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var answer = await CallAsync(client, "2");
+        var reset = await client.CallToolAsync(
+            "csharp",
+            new Dictionary<string, object?> { ["code"] = "3", ["reset"] = true },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains("NEW SESSION", Text(answer), StringComparison.Ordinal);
+        Assert.StartsWith("3", Text(reset), StringComparison.Ordinal);
+        Assert.DoesNotContain("NEW SESSION", Text(reset), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_script_that_was_running_when_the_daemon_ended_is_not_run_again()
     {
         await using var sandbox = new Sandbox();

@@ -27,6 +27,9 @@ public sealed record RunRequest(string Path, string Code, string? Session, bool 
 {
     /// <summary>The time limit for clients that don't choose one. It is below the 60 seconds some MCP clients wait.</summary>
     public const int DefaultTimeoutSeconds = 50;
+
+    /// <summary>The longest time limit: a day.</summary>
+    public const int MaxTimeoutSeconds = 86_400;
 }
 
 /// <summary>Asks which errors and warnings are new since an earlier point.</summary>
@@ -90,7 +93,14 @@ public enum RunOutcome
 /// <param name="Outcome">How it ended.</param>
 /// <param name="Text">What the code printed and its result, or the errors.</param>
 /// <param name="Notes">What the reader has to know to trust the text: incomplete loading, old values, cut output.</param>
-public sealed record RunResponse(RunOutcome Outcome, string Text, IReadOnlyList<string> Notes) : Response;
+public sealed record RunResponse(RunOutcome Outcome, string Text, IReadOnlyList<string> Notes) : Response
+{
+    /// <summary>The solution or project file whose session ran the code.</summary>
+    public string Solution { get; init; } = "";
+
+    /// <summary>Whether the session had no earlier inputs, so that nothing they declared exists.</summary>
+    public bool IsNewSession { get; init; }
+}
 
 /// <summary>What is new since a point.</summary>
 /// <param name="IsNewPoint">Whether there was nothing to compare with, so that the code as it is now became the point.</param>

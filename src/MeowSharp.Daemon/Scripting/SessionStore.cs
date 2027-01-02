@@ -33,16 +33,17 @@ internal sealed class SessionStore : IDisposable
         var loaded = _solutions.Get(request.Path);
         var refreshing = TimeSpan.Zero;
         var reset = request.Reset;
+        var isNew = false;
         while (true)
         {
-            var session = request.Session is { } name ? Get(loaded, name, reset) : Create(loaded);
+            var session = request.Session is { } name ? Get(loaded, name, reset, ref isNew) : Create(loaded);
             try
             {
                 if (await session.RunAsync(request.Code, RefreshAsync, TimeSpan.FromSeconds(request.TimeoutSeconds), cancellationToken).ConfigureAwait(false)
                     is { } response)
                 {
                     _journal?.Write(request, response, refreshing, watch.Elapsed - refreshing);
-                    return response;
+                    return response with { Solution = loaded.Path, IsNewSession = isNew };
                 }
 
                 // While it waited, the input before it lost the session, or another request reset it.
@@ -82,7 +83,7 @@ internal sealed class SessionStore : IDisposable
 
     private Session Create(LoadedSolution loaded) => new(Path.GetDirectoryName(loaded.Path)!, _time);
 
-    private Session Get(LoadedSolution loaded, string name, bool reset)
+    private Session Get(LoadedSolution loaded, string name, bool reset, ref bool isNew)
     {
         var key = (loaded.Path, name);
         lock (_gate)
@@ -99,6 +100,7 @@ internal sealed class SessionStore : IDisposable
                 session.Dispose();
             }
 
+            isNew = true;
             return _sessions[key] = Create(loaded);
         }
     }
