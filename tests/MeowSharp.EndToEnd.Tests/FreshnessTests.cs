@@ -18,6 +18,20 @@ public sealed class FreshnessTests
     }
 
     [Fact]
+    public async Task A_link_to_nothing_does_not_stop_the_work()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Links need special rights.");
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        AssertLoaded(await sandbox.StatusAsync(), loads: 1, files: 1, types: 1);
+
+        File.CreateSymbolicLink(Path.Combine(sandbox.Root, "App", "Gone.cs"), "nowhere.cs");
+
+        var answer = await sandbox.RunCodeAsync("(await FindAsync(\"First\")).Name");
+        Assert.True(answer.ExitCode == 0, answer.ToString());
+    }
+
+    [Fact]
     public async Task Added_and_deleted_files_are_seen_without_loading_again()
     {
         await using var sandbox = new Sandbox();

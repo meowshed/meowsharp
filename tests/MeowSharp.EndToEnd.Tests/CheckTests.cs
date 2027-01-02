@@ -49,6 +49,31 @@ public sealed class CheckTests
     }
 
     [Fact]
+    public async Task A_point_that_the_cache_cannot_take_replaces_the_old_one()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("It needs a directory that forbids writing.");
+            return;
+        }
+
+        await using var sandbox = new Sandbox();
+        await sandbox.ExpectAsync("dotnet", "restore", "App");
+        AssertSilent(await CheckAsync(sandbox, "--start"));
+        sandbox.Write("App/First.cs", "class First { void A() { int unused; } }");
+        File.SetUnixFileMode(sandbox.CacheDirectory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            AssertSilent(await CheckAsync(sandbox, "--start"));
+            AssertSilent(await CheckAsync(sandbox));
+        }
+        finally
+        {
+            File.SetUnixFileMode(sandbox.CacheDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
     public async Task Without_a_point_or_a_complete_load_it_is_not_silent()
     {
         await using var sandbox = new Sandbox();

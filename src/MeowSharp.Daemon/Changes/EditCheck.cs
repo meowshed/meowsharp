@@ -16,7 +16,7 @@ namespace MeowSharp.Daemon.Changes;
 /// </remarks>
 internal sealed class EditCheck(SolutionStore solutions)
 {
-    // Without a cache on disk, the points live as long as the daemon.
+    // Points that couldn't be written to the cache live as long as the daemon.
     private readonly ConcurrentDictionary<string, Point> _points = new(StringComparer.Ordinal);
 
     public async Task<CheckResponse> RunAsync(CheckRequest request, CancellationToken cancellationToken)
@@ -30,12 +30,19 @@ internal sealed class EditCheck(SolutionStore solutions)
         var now = (await loaded.RefreshAsync(cancellationToken).ConfigureAwait(false)).BuildMessages;
         List<string> messages = [.. now, .. BuildDiagnostics.FindOldAnalyzers(snapshot.Solution)];
         var key = DiskCache.Key("point", loaded.Path);
-        var point = request.Start ? null : DiskCache.Read<Point>(key) ?? _points.GetValueOrDefault(key);
+        var point = request.Start ? null : _points.GetValueOrDefault(key) ?? DiskCache.Read<Point>(key);
         if (point is null)
         {
             point = new Point([.. diagnostics.Select(Said.By)], messages);
-            _points[key] = point;
-            DiskCache.Write(key, point);
+            if (DiskCache.Write(key, point))
+            {
+                _points.TryRemove(key, out _);
+            }
+            else
+            {
+                _points[key] = point;
+            }
+
             return new CheckResponse(IsNewPoint: true, diagnostics.Length, [], [], snapshot.Problems);
         }
 

@@ -79,7 +79,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     public async Task<Solution> ReplaceAsync(string name, string old, string @new)
     {
         var parts = await FindPartsAsync(name).ConfigureAwait(false);
-        old = old.ReplaceLineEndings("\n");
+        old = old.WithLineEndings();
         var places = parts.Sum(p => Code(p).Split(old).Length - 1);
         if (old.Length == 0 || places != 1)
         {
@@ -87,7 +87,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         }
 
         var part = parts.First(p => Code(p).Contains(old, StringComparison.Ordinal));
-        return WithCode(part, Code(part).Replace(old, @new.ReplaceLineEndings("\n"), StringComparison.Ordinal));
+        return WithCode(part, Code(part).Replace(old, @new.WithLineEndings(), StringComparison.Ordinal));
     }
 
     /// <summary>The solution with the whole declaration of a name replaced, with its comments and attributes.</summary>
@@ -100,10 +100,15 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
             throw new ArgumentException($"{name} is declared in {parts.Count} places. Change its files one by one.");
         }
 
+        if (part.IsShared)
+        {
+            throw new ArgumentException($"{name} is declared together with others. Change the declaration with ReplaceAsync.");
+        }
+
         // The blank lines around the declaration stay, except when nothing is left between them.
         var old = Code(part);
         var before = old[..(old.Length - old.TrimStart('\n').Length)];
-        code = code.ReplaceLineEndings("\n").Trim('\n');
+        code = code.WithLineEndings().Trim('\n');
         return WithCode(part, code.Length == 0 ? "" : $"{before}{code}{(old.EndsWith('\n') ? "\n" : "")}");
     }
 
@@ -112,6 +117,11 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     public Solution AddFile(string file, string text)
     {
         var path = Path.GetFullPath(file, root);
+        if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"{file} isn't a C# file. Write it with File.WriteAllText.");
+        }
+
         if (File.Exists(path) || solution.GetDocumentIdsWithFilePath(path).Length > 0)
         {
             throw new ArgumentException($"{file} already exists.");
@@ -152,7 +162,7 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
         return symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat) == name;
     }
 
-    private static string Code(Part part) => part.Text.ToString(part.Span).ReplaceLineEndings("\n");
+    private static string Code(Part part) => part.Text.ToString(part.Span).WithLineEndings();
 
     private static int FirstVisible(Part part)
     {
@@ -232,21 +242,36 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
                 ?? throw new ArgumentException($"No project has the file {name}. The most similar ones:" + string.Concat(solution.ByFile().Keys
                     .Select(f => Path.GetRelativePath(root, f)).MostSimilar(name, f => f).Select(f => $"\n  {f}")));
             var text = await document.GetTextAsync(cancellationToken).ConfigureAwait(false);
-            return [new Part(path, text, new TextSpan(0, text.Length))];
+            return [new Part(path, text, new TextSpan(0, text.Length), IsShared: false)];
         }
 
         var parts = new List<Part>();
-        foreach (var reference in (await FindAsync(name).ConfigureAwait(false)).DeclaringSyntaxReferences)
+        foreach (var reference in References(await FindAsync(name).ConfigureAwait(false)))
         {
             // Of a field, Roslyn gives only the name and the value.
             var syntax = await reference.GetSyntaxAsync(cancellationToken).ConfigureAwait(false);
             var declaration = syntax is VariableDeclaratorSyntax ? syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? syntax : syntax;
             var text = await reference.SyntaxTree.GetTextAsync(cancellationToken).ConfigureAwait(false);
-            parts.Add(new Part(reference.SyntaxTree.FilePath, text, declaration.FullSpan));
+
+            // A directive above a declaration is about more than the declaration.
+            var start = declaration.GetLeadingTrivia().LastOrDefault(t => t.IsDirective) is { RawKind: not 0 } directive
+                ? directive.FullSpan.End
+                : declaration.FullSpan.Start;
+            parts.Add(new Part(
+                reference.SyntaxTree.FilePath, text, TextSpan.FromBounds(start, declaration.FullSpan.End),
+                declaration is BaseFieldDeclarationSyntax { Declaration.Variables.Count: > 1 }));
         }
 
         return parts;
     }
+
+    // A partial member has two symbols.
+    private static IEnumerable<SyntaxReference> References(ISymbol symbol) => symbol.DeclaringSyntaxReferences.Concat(symbol switch
+    {
+        IMethodSymbol m => (m.PartialImplementationPart ?? m.PartialDefinitionPart)?.DeclaringSyntaxReferences ?? [],
+        IPropertySymbol p => (p.PartialImplementationPart ?? p.PartialDefinitionPart)?.DeclaringSyntaxReferences ?? [],
+        _ => [],
+    });
 
     private Solution WithCode(Part part, string code)
     {
@@ -257,5 +282,9 @@ internal sealed class NamedCode(Solution solution, string root, CancellationToke
     }
 
     /// <summary>One place where something is declared.</summary>
-    private sealed record Part(string File, SourceText Text, TextSpan Span);
+    /// <param name="File">The full path.</param>
+    /// <param name="Text">The text of the file.</param>
+    /// <param name="Span">The declaration with its comments and attributes.</param>
+    /// <param name="IsShared">Whether the declaration also declares something else.</param>
+    private sealed record Part(string File, SourceText Text, TextSpan Span, bool IsShared);
 }

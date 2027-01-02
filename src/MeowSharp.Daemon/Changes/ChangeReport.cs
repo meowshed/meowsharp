@@ -58,6 +58,6 @@ public sealed class ChangeReport
         var path = Path.GetRelativePath(_root, file.Path);
         var lines = file.Lines.ToString();
         return $"--- {(file.Before is null ? "/dev/null" : path)}\n+++ {(file.After is null ? "/dev/null" : path)}\n"
-            + (lines.Length > 0 ? lines : "(only line endings, the end of the file, or the encoding differ)\n");
+            + (lines.Length > 0 ? lines : "(only line endings or the encoding differ)\n");
     }
 }

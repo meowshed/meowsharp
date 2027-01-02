@@ -6,9 +6,9 @@ using System.Text.RegularExpressions;
 using MeowSharp.Daemon.Changes;
 using Microsoft.CodeAnalysis.Text;
 
-namespace MeowSharp.EndToEnd.Tests;
+namespace MeowSharp.Daemon.Tests;
 
-public sealed partial class FileChangeTests
+public sealed partial class LineDiffTests
 {
     [Fact]
     public void A_diff_turns_the_old_text_into_the_new_one()
@@ -38,38 +38,11 @@ public sealed partial class FileChangeTests
     }
 
     [Fact]
-    public void A_failure_halfway_brings_the_old_files_back()
+    public void A_line_break_lost_at_the_end_is_shown()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.Skip("It needs a directory that forbids deleting.");
-            return;
-        }
+        var diff = new LineDiff(SourceText.From("a\nb\n"), SourceText.From("a\nb"));
 
-        var root = Directory.CreateTempSubdirectory("meowsharp-").FullName;
-        var (first, locked) = (Path.Combine(root, "a.cs"), Path.Combine(root, "locked"));
-        var second = Path.Combine(Directory.CreateDirectory(locked).FullName, "b.cs");
-        File.WriteAllText(first, "one");
-        File.WriteAllText(second, "two");
-        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        try
-        {
-            var error = Assert.Throws<IOException>(() => FileWriter.Write(
-            [
-                new FileChange(first, SourceText.From("one"), SourceText.From("changed")),
-                new FileChange(second, SourceText.From("two"), null),
-            ]));
-
-            Assert.StartsWith("Nothing was written.", error.Message, StringComparison.Ordinal);
-            Assert.Equal("one", File.ReadAllText(first));
-            Assert.Equal("two", File.ReadAllText(second));
-            Assert.Equal([first], Directory.GetFiles(root));
-        }
-        finally
-        {
-            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            Directory.Delete(root, recursive: true);
-        }
+        Assert.Equal("@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n", diff.ToString());
     }
 
     // Few different lines, so that many of them are equal.

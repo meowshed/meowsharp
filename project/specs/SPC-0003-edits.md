@@ -49,6 +49,10 @@ and takes one to continue from, so several edits become one change. In a
 file with mixed line endings, the changed declaration gets those of
 Unix.
 
+Directives above a declaration, such as `#endif`, aren't part of it. A
+field that is declared together with others is changed with
+`ReplaceAsync` only, and `AddFile` takes only C# files.
+
 ### Comparing
 
 Solutions are compared by their files, so one from before a reload can
@@ -86,15 +90,22 @@ Before any diff or write, the parts that Roslyn's factories and editors
 mark are simplified and formatted, and the code around them stays as it
 is.
 
-`ApplyAsync` writes only documents. It refuses a change of references or
-options, because these belong in the project file. A new file needs no
-entry in an SDK-style project. In a project that lists its files, it has
-to be added by hand.
+`ApplyAsync` writes only documents. It refuses what would be lost,
+because no file holds it: a change of references or options, a new name
+of a document or an assembly, a file removed from only one target
+framework, and a change of a file that a build makes. A new file needs
+no entry in an SDK-style project. In a project that lists its files, it
+has to be added by hand.
 
-New contents go to temporary files first. When every target still has
-the content that the change was made from, they take their places, and a
-failure brings the old files back. If the process ends in that moment, a
-part of the change can remain.
+New contents go to temporary files first. Each target is compared with
+the content that the change was made from right before it is replaced,
+and a copy of it is kept until all are done. A failure brings the old
+files back, and the answer names any for which that fails, with the
+place of its copy. If the process ends in that moment, a part of the
+change can remain.
+
+Two paths to one file, through a link, are written once. A link stays a
+link, and deleting it leaves its target.
 
 A file keeps its encoding and line endings, and a new file takes those
 of another file of its project. A file that isn't UTF-8 is refused,

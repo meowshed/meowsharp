@@ -5,6 +5,7 @@
     <Project Path="src/MeowSharp/MeowSharp.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/MeowSharp.Daemon.Tests/MeowSharp.Daemon.Tests.csproj" />
     <Project Path="tests/MeowSharp.EndToEnd.Tests/MeowSharp.EndToEnd.Tests.csproj" />
     <Project Path="tests/MeowSharp.Skills.Tests/MeowSharp.Skills.Tests.csproj" />
   </Folder>

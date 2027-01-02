@@ -25,7 +25,7 @@ internal static class SolutionEdits
     public static async Task<ChangeReport> WriteAsync(string root, Solution changed, CancellationToken cancellationToken)
     {
         var origin = SnapshotMarker.OriginOf(changed);
-        RefuseProjectChanges(origin, changed);
+        RefuseWhatIsNotInFiles(origin, changed);
         changed = await CompleteAsync(changed, cancellationToken).ConfigureAwait(false);
         var files = await FilesAsync(origin, changed, cancellationToken).ConfigureAwait(false);
         var report = await ReportAsync(root, origin, changed, files, written: true, cancellationToken).ConfigureAwait(false);
@@ -46,6 +46,12 @@ internal static class SolutionEdits
         var old = origin.ByFile();
         foreach (var (path, documents) in changed.ByFile())
         {
+            if (old.ContainsKey(path) && documents.Any(d => origin.GetProject(d.Project.Id)?.ContainsDocument(d.Id) != true && d is Document)
+                && documents.Any(d => origin.GetDocument(d.Id) is not null))
+            {
+                throw new ArgumentException($"{path} already exists. Change its document instead of adding one.");
+            }
+
             var before = old.TryGetValue(path, out var known)
                 ? await known[0].GetTextAsync(cancellationToken).ConfigureAwait(false)
                 : null;
@@ -122,12 +128,13 @@ internal static class SolutionEdits
     {
         var content = text.ToString();
         var endings = model?.Lines.Where(l => l.EndIncludingLineBreak > l.End)
-            .Select(l => model.ToString(TextSpan.FromBounds(l.End, l.EndIncludingLineBreak))).Distinct().Take(2).ToList();
+            .Select(l => model.ToString(TextSpan.FromBounds(l.End, l.EndIncludingLineBreak)))
+            .Where(LineEndings.IsLineEnding).Distinct().Take(2).ToList();
 
         // A file with mixed endings keeps what the script made of it.
         if (endings is null or [] or [_])
         {
-            content = content.ReplaceLineEndings(endings is [var only] ? only : "\n");
+            content = content.WithLineEndings(endings is [var only] ? only : "\n");
         }
 
         return SourceText.From(content, model?.Encoding ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
@@ -174,7 +181,8 @@ internal static class SolutionEdits
         return (ids.Select(id => before.GetProject(id)!), ids.Select(id => after.GetProject(id)!));
     }
 
-    private static void RefuseProjectChanges(Solution origin, Solution changed)
+    /// <summary>Refuses changes that would be lost, because a solution says more than its files.</summary>
+    private static void RefuseWhatIsNotInFiles(Solution origin, Solution changed)
     {
         var changes = changed.GetChanges(origin);
         var project = changes.GetAddedProjects().Concat(changes.GetRemovedProjects()).FirstOrDefault()
@@ -182,12 +190,39 @@ internal static class SolutionEdits
                 c.GetAddedMetadataReferences().Any() || c.GetRemovedMetadataReferences().Any()
                 || c.GetAddedProjectReferences().Any() || c.GetRemovedProjectReferences().Any()
                 || c.GetAddedAnalyzerReferences().Any() || c.GetRemovedAnalyzerReferences().Any()
+                || c.OldProject.AssemblyName != c.NewProject.AssemblyName || c.OldProject.Name != c.NewProject.Name
+                || c.OldProject.DefaultNamespace != c.NewProject.DefaultNamespace || c.OldProject.FilePath != c.NewProject.FilePath
                 || c.OldProject.CompilationOptions != c.NewProject.CompilationOptions
                 || c.OldProject.ParseOptions != c.NewProject.ParseOptions).Select(c => c.NewProject).FirstOrDefault();
         if (project is not null)
         {
             throw new ArgumentException(
                 $"Nothing was written. The change of {project.Name} isn't only in its files. Edit the project file for references and options.");
+        }
+
+        var left = changed.ByFile();
+        foreach (var change in changes.GetProjectChanges())
+        {
+            var removed = change.GetRemovedDocuments().Select(id => origin.GetDocument(id)!.FilePath).OfType<string>();
+            if (removed.FirstOrDefault(left.ContainsKey) is { } file)
+            {
+                throw new ArgumentException(
+                    $"Nothing was written. {file} was removed from {change.NewProject.Name}, but other projects or target frameworks still have it.");
+            }
+
+            var generated = change.GetChangedDocuments().Concat(change.GetAddedDocuments())
+                .Select(id => changed.GetDocument(id)!.FilePath).FirstOrDefault(SourceFiles.IsBuildOutput);
+            if (generated is not null)
+            {
+                throw new ArgumentException($"Nothing was written. A build makes {generated}, so a change of it would be lost.");
+            }
+
+            var renamed = change.GetChangedDocuments().FirstOrDefault(id => origin.GetDocument(id)!.Name != changed.GetDocument(id)!.Name);
+            if (renamed is not null)
+            {
+                throw new ArgumentException(
+                    $"Nothing was written. The new name of {origin.GetDocument(renamed)!.FilePath} isn't the name of its file. Remove the document and add its text with AddFile.");
+            }
         }
     }
 }
