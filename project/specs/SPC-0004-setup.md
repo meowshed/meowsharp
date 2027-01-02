@@ -33,6 +33,11 @@ The agent's own command adds the entry `meowsharp`. The entry starts the
 full paths, so it needs no variables. When this copy moves, `install`
 has to run again.
 
+An update of a .NET tool moves the copy. For a tool, the entry therefore
+starts the program in the directory of the tools, which stays, and sets
+`DOTNET_ROOT`, with which that program finds .NET. Only the skill needs
+another `install` after an update, and `doctor` says so.
+
 An entry that starts MeowSharp in the same way is replaced or removed.
 Any other entry with this name stays unless `--force` is given, and so
 does one with more settings, such as a time limit, and a disabled one.

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using MeowSharp;
 using MeowSharp.Protocol;
 using MeowSharp.Setup;
@@ -27,6 +28,7 @@ const string Usage = """
                       Remove what install added.
       doctor [agent...]
                       Check the .NET SDK, the daemon, and the server and the skill in each agent.
+      --version       Show the version.
 
     Every command except stop starts the daemon when it isn't running. The daemon ends by itself after
     15 minutes without commands and connections. Set MEOWSHARP_IDLE_SECONDS to change that.
@@ -68,6 +70,10 @@ switch (args)
     case ["install" or "uninstall" or "doctor", .. var options]:
         CancelOnInterrupt();
         return await SetUpAsync(args[0], options).ConfigureAwait(false);
+
+    case ["--version"]:
+        Console.WriteLine(typeof(DaemonLauncher).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0]);
+        return Success;
 
     case ["help" or "--help" or "-h"]:
         Console.WriteLine(Usage);
