@@ -15,7 +15,7 @@ namespace MeowSharp.Daemon.Scripting;
 /// Every input is compiled as the continuation of the one before and loaded into one collectible context, so closing
 /// the session frees all of it. One input runs at a time.
 /// </remarks>
-internal sealed class Session(string root, TimeProvider time, Func<CancellationToken, Task<Solution>> reload) : IDisposable
+internal sealed class Session(string root, TimeProvider time) : IDisposable
 {
     private const int MaxAnswer = 30_000;
 
@@ -43,19 +43,25 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
             "MeowSharp.Daemon.References",
         ]);
 
-    private static readonly Lazy<MetadataReference[]> References = new(() =>
+    private static readonly Lazy<PortableExecutableReference[]> Assemblies = new(() =>
         [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Where(File.Exists)
             .Select(f => MetadataReference.CreateFromFile(f))]);
 
+    // Roslyn keeps the symbols of an assembly with its reference, for any compilation that fits. An input has to get
+    // those of the inputs before it, so sessions share the content of the files and not the symbols.
+    private readonly MetadataReference[] _references =
+        [.. Assemblies.Value.Select(a => ((AssemblyMetadata)a.GetMetadata()).GetReference(filePath: a.FilePath, display: a.FilePath))];
+
     private readonly SemaphoreSlim _gate = new(1);
     private readonly AssemblyLoadContext _context = new("session", isCollectible: true);
     private readonly string _id = $"s{Guid.NewGuid():N}";
     private readonly ScriptGlobals _globals = new() { Root = root };
+    private readonly OldValues _values = new();
 
-    // The version of the code that each remembered name was computed from.
-    private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
+    // Ends what the inputs started and left behind.
+    private readonly CancellationTokenSource _closed = new();
 
     // Notes about the load that this session has shown in full.
     private readonly HashSet<string> _told = new(StringComparer.Ordinal);
@@ -75,82 +81,96 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
     /// <summary>Keeps the session from being closed as idle.</summary>
     public void Touch() => LastUsed = time.GetUtcNow();
 
-    public async Task<RunResponse> RunAsync(
-        string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)
+    /// <summary>Runs an input after those before it.</summary>
+    /// <param name="code">The code.</param>
+    /// <param name="refresh">Brings the solution up to date with the disk.</param>
+    /// <param name="timeout">How long it may run, with all that it starts.</param>
+    /// <param name="cancellationToken">Is cancelled when nobody waits for the answer any more.</param>
+    /// <returns>The answer, or null when the session ended before the input could start.</returns>
+    public async Task<RunResponse?> RunAsync(
+        string code, Func<CancellationToken, Task<SolutionSnapshot>> refresh, TimeSpan timeout, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             Touch();
-            return await RunInputAsync(code, snapshot, timeout, cancellationToken).ConfigureAwait(false);
+            if (IsStuck || _closed.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            // The input before this one may have changed files.
+            var snapshot = await refresh(cancellationToken).ConfigureAwait(false);
+            return await RunInputAsync(code, snapshot, refresh, timeout, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            // An idle session must not keep old code alive. Its variables can.
+            _globals.End();
             Touch();
             _gate.Release();
         }
     }
 
-    /// <summary>Lets the memory go once nothing runs in it. A running input may finish.</summary>
-    public void Dispose() => _context.Unload();
+    /// <summary>Ends the code that still runs, and lets the memory go once nothing does.</summary>
+    public void Dispose()
+    {
+        _closed.Cancel();
+        _context.Unload();
+    }
 
     private async Task<RunResponse> RunInputAsync(
-        string code, SolutionSnapshot snapshot, TimeSpan timeout, CancellationToken cancellationToken)
+        string code, SolutionSnapshot snapshot, Func<CancellationToken, Task<SolutionSnapshot>> refresh, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var tree = CSharpSyntaxTree.ParseText(code, ParseOptions, $"input {_inputs + 1}", System.Text.Encoding.UTF8, cancellationToken);
         tree = AwaitRewriter.Rewrite(tree, cancellationToken);
         var compilation = CSharpCompilation.CreateScriptCompilation(
-            $"{_id}_{++_inputs}", tree, References.Value, Options, _last, typeof(object), typeof(ScriptGlobals));
+            $"{_id}_{++_inputs}", tree, _references, Options, _last, typeof(object), typeof(ScriptGlobals));
         var model = compilation.GetSemanticModel(tree);
         if (CompileErrors.Describe(model, compilation.GetDiagnostics(cancellationToken)) is { } errors)
         {
             return new RunResponse(RunOutcome.CompileError, errors, []);
         }
 
-        var (old, renewed) = FindOldValues(model, snapshot.Version);
+        var (old, set) = _values.Follow(model, snapshot.Version);
         var notes = Notes(old, snapshot);
         var root = await tree.GetRootAsync(cancellationToken).ConfigureAwait(false);
         var guarded = compilation.ReplaceSyntaxTree(
-            tree, tree.WithRootAndOptions(new GuardRewriter(model).Visit(root), ParseOptions));
+            tree, tree.WithRootAndOptions(new GuardRewriter(model).Visit(root)!, ParseOptions));
         var entry = Load(guarded, cancellationToken);
         var hasValue = HasValue(root, model);
 
-        _globals.Solution = snapshot.Solution;
-        _globals.BuildMessages = snapshot.BuildMessages;
-        _globals.NotBuilt = snapshot.NotBuilt;
-        _globals.Reload = reload;
-        using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // It isn't disposed, because the time is also up for tasks that outlive the input.
+        var time = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
         time.CancelAfter(timeout);
-        _globals.Cancellation = time.Token;
+        using var leaving = cancellationToken.UnsafeRegister(static source => ((CancellationTokenSource)source!).Cancel(), time);
+        _globals.Begin(snapshot, refresh, time.Token);
 
         object?[] state = _state is [] ? [_globals, null] : [.. _state, null];
         var answer = new AnswerText(MaxAnswer);
         var run = Task.Run(() => ScriptGuard.RunAsync(() => ExecuteAsync(entry, state, hasValue, answer), time.Token), CancellationToken.None);
         var outcome = RunOutcome.Completed;
-        try
-        {
-            await run.WaitAsync(timeout + Grace, cancellationToken).ConfigureAwait(false);
-            _state = state;
-            _last = guarded;
-            Remember(guarded, renewed, snapshot.Version);
-        }
-        catch (Exception) when (!run.IsCompleted)
+        if (!await EndsAsync(run, time.Token).ConfigureAwait(false))
         {
             IsStuck = true;
             cancellationToken.ThrowIfCancellationRequested();
             outcome = RunOutcome.TimedOut;
             await answer.WriteLineAsync("The code didn't stop when its time was up and still runs. The session is lost.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (time.IsCancellationRequested)
+        else if (!run.IsCompletedSuccessfully)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            outcome = RunOutcome.TimedOut;
-            await answer.WriteLineAsync($"Stopped after {timeout.TotalSeconds} seconds. Nothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            var isTimeUp = time.IsCancellationRequested && (run.IsCanceled || IsCancellation(run.Exception!));
+            outcome = isTimeUp ? RunOutcome.TimedOut : RunOutcome.Exception;
+            var reason = isTimeUp ? $"Stopped after {timeout.TotalSeconds} seconds."
+                : $"{Describe(run.Exception?.InnerException ?? new OperationCanceledException())}\n";
+            await answer.WriteLineAsync($"{reason}{(isTimeUp ? " " : "")}Nothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception e)
+        else
         {
-            outcome = RunOutcome.Exception;
-            await answer.WriteLineAsync($"{Describe(e)}\nNothing from this input is remembered.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            _state = state;
+            _last = guarded;
+            _values.Remember(guarded.ScriptClass!, set, _globals.Version);
         }
 
         notes.AddRange(_globals.TakeNotes());
@@ -161,6 +181,18 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
 
         return new RunResponse(outcome, answer.ToString(), notes);
     }
+
+    /// <summary>Waits until a run ends, or was told to end and didn't.</summary>
+    private static async Task<bool> EndsAsync(Task run, CancellationToken cancellationToken)
+    {
+        await run.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await run.WaitAsync(Grace, CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return run.IsCompleted;
+    }
+
+    // Code that waits for several tasks at once gets the cancellation of each.
+    private static bool IsCancellation(AggregateException exception) =>
+        exception.Flatten().InnerExceptions.All(e => e is OperationCanceledException);
 
     private async Task<bool> ExecuteAsync(MethodInfo entry, object?[] state, bool hasValue, AnswerText answer)
     {
@@ -204,57 +236,7 @@ internal sealed class Session(string root, TimeProvider time, Func<CancellationT
         root is CompilationUnitSyntax { Members: [.., GlobalStatementSyntax { Statement: ExpressionStatementSyntax { SemicolonToken.IsMissing: true } last }] }
         && model.GetTypeInfo(last.Expression).Type is not { SpecialType: SpecialType.System_Void };
 
-    private void Remember(CSharpCompilation compilation, IEnumerable<string> renewed, int version)
-    {
-        foreach (var name in renewed)
-        {
-            _names[name] = version;
-        }
-
-        foreach (var field in compilation.ScriptClass!.GetMembers().OfType<IFieldSymbol>().Where(f => f.CanBeReferencedByName && CanDescribeCode(f.Type)))
-        {
-            _names[field.Name] = version;
-        }
-    }
-
-    // Numbers and texts would be named after every edit, and hardly ever matter.
-    private static bool CanDescribeCode(ITypeSymbol type) => type.SpecialType == SpecialType.None && type.TypeKind != TypeKind.Enum;
-
-    /// <summary>Finds the variables with a value from older code that an input can read, and those that it sets anew.</summary>
-    private (List<string> Old, HashSet<string> Renewed) FindOldValues(SemanticModel model, int current)
-    {
-        var (old, renewed) = (new List<string>(), new HashSet<string>(StringComparer.Ordinal));
-        foreach (var statement in model.SyntaxTree.GetCompilationUnitRoot().Members)
-        {
-            // Only an assignment that always runs is certain. Its right side still reads the old value.
-            var target = statement is GlobalStatementSyntax
-            {
-                Statement: ExpressionStatementSyntax
-                {
-                    Expression: AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Left: IdentifierNameSyntax name },
-                },
-            } ? name : null;
-            var read = statement.DescendantNodes().OfType<IdentifierNameSyntax>()
-                .Where(n => n != target && IsOld(n) && !renewed.Contains(n.Identifier.ValueText))
-                .Select(n => n.Identifier.ValueText)
-                .ToList();
-            old.AddRange(read);
-            if (target is not null && read.Count == 0 && IsOld(target))
-            {
-                renewed.Add(target.Identifier.ValueText);
-            }
-        }
-
-        return ([.. old.Distinct()], renewed);
-
-        // A parameter or a new variable can have the same name as an older one.
-        bool IsOld(IdentifierNameSyntax name) =>
-            _names.TryGetValue(name.Identifier.ValueText, out var version) && version != current
-            && model.GetSymbolInfo(name).Symbol is IFieldSymbol { ContainingType: { IsScriptClass: true } owner }
-            && !SymbolEqualityComparer.Default.Equals(owner, model.Compilation.ScriptClass);
-    }
-
-    private List<string> Notes(List<string> old, SolutionSnapshot snapshot)
+    private List<string> Notes(IReadOnlyList<string> old, SolutionSnapshot snapshot)
     {
         List<string> notes = [.. snapshot.Problems.Where(p => !_told.Contains(p)).Select(p => $"INCOMPLETE: {p}")];
         if (snapshot.Problems.Where(_told.Contains).ToList() is [var first, .. var others])

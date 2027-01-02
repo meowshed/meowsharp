@@ -13,25 +13,26 @@ namespace MeowSharp.Daemon.Scripting;
 public sealed class ScriptGlobals
 {
     private readonly ConcurrentQueue<string> _notes = [];
-    private readonly ConcurrentBag<WeakReference<CallGraph>> _graphs = [];
+    private readonly ConcurrentDictionary<SymbolName, int> _leftOut = [];
+
+    private SolutionSnapshot? _snapshot;
+    private Func<CancellationToken, Task<SolutionSnapshot>>? _refresh;
 
     /// <summary>The code as it is on disk when the run begins, or after the last <see cref="ApplyAsync"/>.</summary>
-    public Solution Solution { get; internal set; } = null!;
+    /// <exception cref="InvalidOperationException">No input is running.</exception>
+    public Solution Solution => Snapshot.Solution;
 
     /// <summary>The directory of the solution file.</summary>
     public string Root { get; internal set; } = "";
 
     /// <summary>Is cancelled when the time is up or the client has gone. Pass it to Roslyn's methods.</summary>
-    public CancellationToken Cancellation { get; internal set; }
+    public CancellationToken Cancellation { get; private set; }
 
-    /// <summary>Reads the code from disk again.</summary>
-    internal Func<CancellationToken, Task<Solution>> Reload { get; set; } = _ => throw new InvalidOperationException();
+    /// <summary>The version of the code that <see cref="Solution"/> is.</summary>
+    internal int Version => Snapshot.Version;
 
-    /// <summary>What a build reports besides the diagnostics in source files.</summary>
-    internal IEnumerable<string> BuildMessages { get; set; } = [];
-
-    /// <summary>The files of the projects that a build of the solution leaves out.</summary>
-    internal IReadOnlySet<string> NotBuilt { get; set; } = new HashSet<string>();
+    private SolutionSnapshot Snapshot =>
+        _snapshot ?? throw new InvalidOperationException("Solution is there only while an input runs. Keep it in a variable to use it later.");
 
     /// <summary>
     /// The errors and warnings that a build reports in source files, with the settings, analyzers, and generators of
@@ -43,7 +44,7 @@ public sealed class ScriptGlobals
         Solution? solution = null, DiagnosticSeverity minimum = DiagnosticSeverity.Warning)
     {
         solution ??= Solution;
-        var built = solution.Projects.Where(p => p.FilePath is null || !NotBuilt.Contains(p.FilePath));
+        var built = solution.Projects.Where(p => p.FilePath is null || !Snapshot.NotBuilt.Contains(p.FilePath));
         return await DiagnosticsAsync(built, solution, minimum).ConfigureAwait(false);
     }
 
@@ -85,7 +86,9 @@ public sealed class ScriptGlobals
     {
         ArgumentNullException.ThrowIfNull(changed);
         var report = await SolutionEdits.WriteAsync(Root, changed, Cancellation).ConfigureAwait(false);
-        Solution = await Reload(Cancellation).ConfigureAwait(false);
+
+        // The files are written. To say now that the time is up would hide that.
+        _snapshot = await _refresh!(CancellationToken.None).ConfigureAwait(false);
         return report;
     }
 
@@ -148,9 +151,8 @@ public sealed class ScriptGlobals
         IEnumerable<(SymbolName From, SymbolName To)>? links = null,
         Solution? solution = null)
     {
-        var graph = new CallGraph(await ReferencesAsync(solution).ConfigureAwait(false), maxTargets, where, links);
-        _graphs.Add(new WeakReference<CallGraph>(graph));
-        return graph;
+        var index = await ReferencesAsync(solution).ConfigureAwait(false);
+        return new CallGraph(index, maxTargets, where, links, (member, targets) => _leftOut[member] = targets);
     }
 
     /// <summary>The name of a type or member for the index of references and the call graph.</summary>
@@ -161,17 +163,25 @@ public sealed class ScriptGlobals
 
     private NamedCode In(Solution? solution) => new(solution ?? Solution, Root, Cancellation);
 
+    /// <summary>Gives an input its code.</summary>
+    /// <param name="snapshot">The code on disk.</param>
+    /// <param name="refresh">Reads it again.</param>
+    /// <param name="cancellationToken">Is cancelled when the input has to end.</param>
+    internal void Begin(SolutionSnapshot snapshot, Func<CancellationToken, Task<SolutionSnapshot>> refresh, CancellationToken cancellationToken) =>
+        (_snapshot, _refresh, Cancellation) = (snapshot, refresh, cancellationToken);
+
+    /// <summary>Lets the code go.</summary>
+    internal void End() => (_snapshot, _refresh) = (null, null);
+
     /// <summary>What the calls of this run have to tell the reader. Taking it empties it.</summary>
     internal IEnumerable<string> TakeNotes()
     {
-        foreach (var weak in _graphs)
+        if (_leftOut.ToList() is { Count: > 0 } leftOut)
         {
-            if (weak.TryGetTarget(out var graph) && graph.TakeLeftOut() is { Count: > 0 } leftOut)
-            {
-                var largest = leftOut.OrderByDescending(l => l.Targets).Take(3).Select(l => $"{l.Member} ({l.Targets})");
-                var more = leftOut.Count > 3 ? ", ..." : "";
-                _notes.Enqueue($"LEFT OUT: the call graph didn't follow {leftOut.Count} member(s) with too many implementations: {string.Join(", ", largest)}{more}.");
-            }
+            var largest = leftOut.OrderByDescending(l => l.Value).Take(3).Select(l => $"{l.Key} ({l.Value})");
+            var more = leftOut.Count > 3 ? ", ..." : "";
+            _notes.Enqueue($"LEFT OUT: the call graph didn't follow {leftOut.Count} member(s) with too many implementations: {string.Join(", ", largest)}{more}.");
+            _leftOut.Clear();
         }
 
         List<string> notes = [.. _notes.Distinct()];
@@ -183,7 +193,7 @@ public sealed class ScriptGlobals
         IEnumerable<Project> projects, Solution solution, DiagnosticSeverity minimum)
     {
         var diagnostics = await BuildDiagnostics.GetAsync(projects, minimum, Cancellation).ConfigureAwait(false);
-        foreach (var message in BuildMessages.Concat(BuildDiagnostics.FindOldAnalyzers(solution)))
+        foreach (var message in Snapshot.BuildMessages.Concat(BuildDiagnostics.FindOldAnalyzers(solution)))
         {
             _notes.Enqueue($"BUILD: {message}");
         }

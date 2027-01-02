@@ -28,15 +28,17 @@ public sealed class CallGraph
     private readonly int _maxTargets;
     private readonly Func<Reference, bool> _where;
     private readonly ConcurrentDictionary<SymbolName, int> _leftOut = [];
-    private readonly ConcurrentDictionary<SymbolName, int> _newlyLeftOut = [];
+    private readonly Action<SymbolName, int>? _onLeftOut;
     private readonly ILookup<SymbolName, CallStep> _linksFrom;
     private readonly ILookup<SymbolName, CallStep> _linksTo;
     private readonly Lazy<ILookup<SymbolName, SymbolName>> _fields;
     private readonly Lazy<ILookup<SymbolName, SymbolName>> _constructors;
 
     internal CallGraph(
-        ReferenceIndex index, int maxTargets, Func<Reference, bool>? where, IEnumerable<(SymbolName From, SymbolName To)>? links)
+        ReferenceIndex index, int maxTargets, Func<Reference, bool>? where, IEnumerable<(SymbolName From, SymbolName To)>? links,
+        Action<SymbolName, int>? onLeftOut = null)
     {
+        _onLeftOut = onLeftOut;
         List<CallStep> added = [.. (links ?? []).Distinct().Select(link => new CallStep(link.From, link.To, false, null, IsLink: true))];
         _linksFrom = added.ToLookup(s => s.From);
         _linksTo = added.ToLookup(s => s.To);
@@ -121,14 +123,6 @@ public sealed class CallGraph
     public IReadOnlyList<CallStep> Reaching(SymbolName to, CancellationToken cancellationToken = default) =>
         [.. Search(to, CallersOf, c => c.From, cancellationToken)];
 
-    /// <summary>What was left out since the last time this was asked.</summary>
-    internal IReadOnlyList<(SymbolName Member, int Targets)> TakeLeftOut()
-    {
-        var taken = _newlyLeftOut.Select(l => (l.Key, l.Value)).ToList();
-        _newlyLeftOut.Clear();
-        return taken;
-    }
-
     private static IEnumerable<CallStep> Search(
         SymbolName start, Func<SymbolName, IEnumerable<CallStep>> next, Func<CallStep, SymbolName> end, CancellationToken cancellationToken)
     {
@@ -165,7 +159,8 @@ public sealed class CallGraph
             return targets;
         }
 
-        _leftOut[member] = _newlyLeftOut[member] = targets.Count;
+        _leftOut[member] = targets.Count;
+        _onLeftOut?.Invoke(member, targets.Count);
         return [];
     }
 

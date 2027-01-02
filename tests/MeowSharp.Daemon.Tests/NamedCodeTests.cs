@@ -69,6 +69,41 @@ public sealed class NamedCodeTests
         Assert.Equal("class A { string s = @\"\f\"; int i = 2; }", await TextAsync(await code.Named().ReplaceAsync("A", "i = 1", "i = 2")));
     }
 
+    [Theory]
+    [InlineData("Result", "T:Result")]
+    [InlineData("Result<T>", "T:Result`1")]
+    [InlineData("Space.Inner<K, V>", "T:Space.Inner`2")]
+    [InlineData("Result<T>.Get<U>(int)", "M:Result`1.Get``1(System.Int32)")]
+    [InlineData("Result<T>.Get<U>", "M:Result`1.Get``1(System.Int32)")]
+    [InlineData("Foo.IFoo.Bar()", "M:Foo.IFoo#Bar")]
+    [InlineData("Foo.this[int]", "P:Foo.Item(System.Int32)")]
+    [InlineData("Foo.operator +(Foo, Foo)", "M:Foo.op_Addition(Foo,Foo)")]
+    [InlineData("Foo.Foo(int)", "M:Foo.#ctor(System.Int32)")]
+    [InlineData("Foo.Foo", "M:Foo.#ctor(System.Int32)")]
+    [InlineData("Foo", "T:Foo")]
+    public async Task Names_as_the_messages_list_them_are_found(string name, string id)
+    {
+        using var code = new TestCode(("a.cs", """
+            class Result;
+            class Result<T> { public U Get<U>(int i) => default; }
+            namespace Space { class Inner<K, V>; }
+            interface IFoo { void Bar(); }
+            class Foo(int n) : IFoo { void IFoo.Bar() { } public int this[int i] => n; public static Foo operator +(Foo a, Foo b) => a; }
+            """));
+
+        Assert.Equal(id, (await code.Named().FindAsync(name)).GetDocumentationCommentId());
+    }
+
+    [Fact]
+    public async Task A_type_with_a_part_for_one_framework_is_one_type()
+    {
+        using var code = new TestCode(["App (net10.0)", "App (net11.0)"], ("a.cs", "partial class A { int a; }"), ("b.cs", "partial class A { int b; }"));
+        var solution = code.Solution.RemoveDocument(code.Document("a.cs").Id);
+        var named = new MeowSharp.Daemon.Scripting.NamedCode(solution, code.Root, TestContext.Current.CancellationToken);
+
+        Assert.Equal("// a.cs:1\npartial class A { int a; }\n\n// b.cs:1\npartial class A { int b; }", await named.SourceAsync("A"));
+    }
+
     [Fact]
     public void Only_csharp_files_are_added()
     {

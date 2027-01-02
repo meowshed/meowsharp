@@ -38,9 +38,9 @@ part of it nor undone. A snapshot keeps the texts as they were.
 `FindAsync`, `SourceAsync`, `ReplaceAsync`, and `RewriteAsync` take the
 name of a type or member, with as much of its namespace and as many of
 its parameters as it takes to be unique. `Order.Order` is a constructor.
-All but `FindAsync` also take the path of a file. `SourceAsync` names
-the generated parts of a type without their code, unless there are no
-others.
+Every name that a message lists is accepted. All but `FindAsync` also
+take the path of a file. `SourceAsync` names the generated parts of a
+type without their code, unless there are no others.
 
 `ReplaceAsync` changes a text inside the named declaration only, and
 `RewriteAsync` the whole declaration with its comments. `AddFile` adds a
