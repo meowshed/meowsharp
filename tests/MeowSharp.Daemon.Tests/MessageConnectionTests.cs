@@ -62,7 +62,11 @@ public sealed class MessageConnectionTests
         public static async Task<Pipe> OpenAsync()
         {
             var name = $"meowsharp-{Guid.NewGuid():N}"[..26];
-            var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+
+            // Without a buffer, a write on Windows waits for the reader, and these tests read after it.
+            const int BufferSize = 4096;
+            var server = new NamedPipeServerStream(
+                name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, BufferSize, BufferSize);
             var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
             await Task.WhenAll(
                 server.WaitForConnectionAsync(TestContext.Current.CancellationToken), client.ConnectAsync(TestContext.Current.CancellationToken));
