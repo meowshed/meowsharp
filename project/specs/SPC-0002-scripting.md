@@ -100,8 +100,10 @@ before it reads it isn't named.
 `ReferencesAsync` returns an index of every reference to a type or
 member in the solution, with its place, the member around it, and how it
 is used. It has each place that Roslyn's `FindReferencesAsync` finds and
-also those in generated code. Not in it are the call of a base
-constructor that the code doesn't write, and uses by reflection.
+also those in generated code. Several uses of a member in one line by
+the same member and in the same way are one reference. Not in it are the
+call of a base constructor that the code doesn't write, and uses by
+reflection.
 
 The index has a part for each project. A part is kept in memory and in
 the cache until the project or something it depends on changes, like the
@@ -109,11 +111,14 @@ diagnostics.
 
 `CallsAsync` returns a call graph over this index. Its steps are the
 calls in the code, and the way from a member to what overrides or
-implements it, which is only possible and marked so. It doesn't go on
-from a member with more than 20 implementations, or another number that
-the script gives, and a note names these members. Code in lambdas and
-local functions belongs to the member around it. A script can add steps
-that only it knows, such as those of a framework.
+implements it, which is only possible and marked so. A constructor also
+leads to the initializers that it runs and to the constructor of the
+base class. A use of a type from outside possibly leads to its static
+constructor. It doesn't go on from a member with more than 20
+implementations, or another number that the script gives, and a note
+names these members. Code in lambdas and local functions belongs to the
+member around it. A script can add steps that only it knows, such as
+those of a framework.
 
 ### Diagnostics
 

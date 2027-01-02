@@ -11,14 +11,19 @@ namespace MeowSharp.Daemon.References;
 /// <param name="Places">Five numbers for each reference: from, to, kind, file, and line.</param>
 /// <param name="Declared">Three numbers for each declaration: name, file, and line.</param>
 /// <param name="Bases">Two numbers for each member that overrides or implements another, and each type with a base.</param>
+/// <param name="Runs">
+/// Two numbers for each member whose use runs another without a word of it in the code: a constructor runs initializers
+/// and the constructor of the base class, and the first use of a type runs its static constructor.
+/// </param>
 internal sealed record ProjectReferences(
     IReadOnlyList<SymbolName> Names,
     IReadOnlyList<ProjectFile> Files,
     int[] Places,
     int[] Declared,
-    int[] Bases)
+    int[] Bases,
+    int[] Runs)
 {
-    private readonly Lazy<Lookups> _lookups = new(() => new Lookups(Names, Places, Bases));
+    private readonly Lazy<Lookups> _lookups = new(() => new Lookups(Names, Places, Bases, Runs));
 
     /// <summary>The name of the project, which isn't stored.</summary>
     [JsonIgnore]
@@ -43,6 +48,10 @@ internal sealed record ProjectReferences(
 
     public IEnumerable<SymbolName> DerivedFrom(SymbolName name) => Find(_lookups.Value.Down, name).Select(i => Names[i]);
 
+    public IEnumerable<SymbolName> RunBy(SymbolName name) => Find(_lookups.Value.Runs, name).Select(i => Names[i]);
+
+    public IEnumerable<SymbolName> Running(SymbolName name) => Find(_lookups.Value.Running, name).Select(i => Names[i]);
+
     private IEnumerable<int> Find(ILookup<int, int> lookup, SymbolName name) =>
         _lookups.Value.Positions.TryGetValue(name, out var position) ? lookup[position] : [];
 
@@ -54,7 +63,7 @@ internal sealed record ProjectReferences(
     }
 
     // Made when something first asks for it, because many questions only go through all references.
-    private sealed class Lookups(IReadOnlyList<SymbolName> names, int[] places, int[] bases)
+    private sealed class Lookups(IReadOnlyList<SymbolName> names, int[] places, int[] bases, int[] runs)
     {
         public Dictionary<SymbolName, int> Positions { get; } = names.Index().ToDictionary(n => n.Item, n => n.Index);
 
@@ -65,6 +74,10 @@ internal sealed record ProjectReferences(
         public ILookup<int, int> Up { get; } = Enumerable.Range(0, bases.Length / 2).ToLookup(i => bases[i * 2], i => bases[(i * 2) + 1]);
 
         public ILookup<int, int> Down { get; } = Enumerable.Range(0, bases.Length / 2).ToLookup(i => bases[(i * 2) + 1], i => bases[i * 2]);
+
+        public ILookup<int, int> Runs { get; } = Enumerable.Range(0, runs.Length / 2).ToLookup(i => runs[i * 2], i => runs[(i * 2) + 1]);
+
+        public ILookup<int, int> Running { get; } = Enumerable.Range(0, runs.Length / 2).ToLookup(i => runs[(i * 2) + 1], i => runs[i * 2]);
     }
 }
 

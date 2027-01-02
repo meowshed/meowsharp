@@ -10,7 +10,7 @@ namespace MeowSharp.Daemon.References;
 /// <param name="To">The member that is called.</param>
 /// <param name="IsCertain">
 /// Whether the code says so. It is only possible that a call of an interface or virtual member runs this
-/// implementation, and that a method used as a value is ever called.
+/// implementation, that a method used as a value is ever called, and that a use of a type is the first one.
 /// </param>
 /// <param name="Place">The place in the code, or null when no single place says so.</param>
 /// <param name="IsLink">Whether the script added this step to the graph.</param>
@@ -18,9 +18,10 @@ public sealed record CallStep(SymbolName From, SymbolName To, bool IsCertain, Re
 
 /// <summary>Which member calls which, also through interfaces and overrides.</summary>
 /// <remarks>
-/// Code in a lambda or a local function counts as code of the member around it. The initializer of a field counts as
-/// called by each constructor of its type. What the framework and reflection call isn't known, and a
-/// script can add it.
+/// Code in a lambda or a local function counts as code of the member around it. The initializer of a field or property
+/// counts as called by the constructors that run it. A static constructor, also one that the code doesn't write, counts
+/// as possibly called by what uses its type from outside. What the framework and reflection call isn't known, and a script
+/// can add it.
 /// </remarks>
 public sealed class CallGraph
 {
@@ -31,8 +32,6 @@ public sealed class CallGraph
     private readonly Action<SymbolName, int>? _onLeftOut;
     private readonly ILookup<SymbolName, CallStep> _linksFrom;
     private readonly ILookup<SymbolName, CallStep> _linksTo;
-    private readonly Lazy<ILookup<SymbolName, SymbolName>> _fields;
-    private readonly Lazy<ILookup<SymbolName, SymbolName>> _constructors;
 
     internal CallGraph(
         ReferenceIndex index, int maxTargets, Func<Reference, bool>? where, IEnumerable<(SymbolName From, SymbolName To)>? links,
@@ -45,8 +44,6 @@ public sealed class CallGraph
         _index = index;
         _maxTargets = maxTargets;
         _where = where ?? (_ => true);
-        _fields = new(() => index.Declarations.Select(d => d.Name).Where(n => n.Id.StartsWith("F:", StringComparison.Ordinal)).Distinct().ToLookup(TypeOf));
-        _constructors = new(() => index.All.Select(r => r.To).Concat(index.Declarations.Select(d => d.Name)).Where(IsConstructor).Distinct().ToLookup(TypeOf));
     }
 
     /// <summary>
@@ -59,10 +56,12 @@ public sealed class CallGraph
     /// <param name="member">The name of the member.</param>
     public IEnumerable<CallStep> CalleesOf(SymbolName member)
     {
-        var calls = _index.From(member).Where(IsCall).Where(_where).Select(r => new CallStep(member, r.To, r.Kind != ReferenceKind.Value, r));
+        var references = _index.From(member).Where(_where).ToList();
+        var calls = references.Where(IsCall).Select(r => new CallStep(member, r.To, r.Kind != ReferenceKind.Value, r));
         var targets = TargetsOf(member).Select(t => new CallStep(member, t, false, null));
-        var fields = IsConstructor(member) ? _fields.Value[TypeOf(member)].Select(f => new CallStep(member, f, true, null)) : [];
-        return calls.Concat(targets).Concat(fields).Concat(_linksFrom[member]);
+        var runs = IsField(member) ? [] : _index.RunBy(member).Select(r => new CallStep(member, r, !IsStaticConstructor(r), null));
+        var starts = references.Where(StartsType).SelectMany(r => _index.RunBy(r.To).Select(s => new CallStep(member, s, false, r)));
+        return calls.Concat(targets).Concat(runs).Concat(starts).Concat(_linksFrom[member]);
     }
 
     /// <summary>What calls a member, and what it can run in the place of.</summary>
@@ -71,10 +70,10 @@ public sealed class CallGraph
     {
         var calls = _index.To(member).Where(IsCall).Where(_where).Select(r => new CallStep(r.From, member, r.Kind != ReferenceKind.Value, r));
         var origins = _index.BasesOf(member).Where(b => TargetsOf(b).Count > 0).Select(b => new CallStep(b, member, false, null));
-        var constructors = member.Id.StartsWith("F:", StringComparison.Ordinal)
-            ? _constructors.Value[TypeOf(member)].Select(c => new CallStep(c, member, true, null))
-            : [];
-        return calls.Concat(origins).Concat(constructors).Concat(_linksTo[member]);
+        var running = _index.Running(member).ToLookup(IsField);
+        var runs = running[false].Select(r => new CallStep(r, member, !IsStaticConstructor(member), null));
+        var starts = running[true].SelectMany(f => _index.To(f)).Where(StartsType).Where(_where).Select(r => new CallStep(r.From, member, false, r));
+        return calls.Concat(origins).Concat(runs).Concat(starts).Concat(_linksTo[member]);
     }
 
     /// <summary>The shortest way from a member to another, or an empty list when there is none.</summary>
@@ -168,8 +167,13 @@ public sealed class CallGraph
     private static bool IsCall(Reference reference) =>
         reference.Kind is not (ReferenceKind.Type or ReferenceKind.Name) && (reference.To.Id[0] is 'M' or 'P' or 'E');
 
-    private static bool IsConstructor(SymbolName name) =>
-        name.Id.Contains(".#ctor", StringComparison.Ordinal) || name.Id.Contains(".#cctor", StringComparison.Ordinal);
+    // Code inside of a type runs only after the first use of it.
+    private static bool StartsType(Reference reference) =>
+        reference.Kind is not (ReferenceKind.Type or ReferenceKind.Name) && IsField(reference.To) && TypeOf(reference.From) != TypeOf(reference.To);
+
+    private static bool IsField(SymbolName name) => name.Id.StartsWith("F:", StringComparison.Ordinal);
+
+    private static bool IsStaticConstructor(SymbolName name) => name.Id.EndsWith(".#cctor", StringComparison.Ordinal);
 
     private static SymbolName TypeOf(SymbolName member)
     {
