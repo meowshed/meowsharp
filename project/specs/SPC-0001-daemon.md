@@ -43,7 +43,8 @@ daemon, and only that command loads Roslyn. A client that can't connect
 starts the daemon and tries again for 20 seconds. The daemon holds a
 lock file while it runs. One that finds the lock taken exits at once.
 
-Each user and each build of MeowSharp has a channel of its own, a named
+Each user and each build of MeowSharp has a channel of its own, so that
+a client never talks to a daemon with other code. The channel is a named
 pipe that accepts only the same user. On Unix it is a socket in `/tmp`.
 
 The daemon ends on `stop`, on `SIGTERM`, or after 15 minutes without
@@ -66,10 +67,17 @@ and stays open as long as the client wants. Closing it cancels the
 running request.
 
 The MCP server keeps one connection. When the daemon has ended and a
-request can't be written any more, the server starts a new daemon, sends
-the request once more, and adds the note `NEW SESSION`. When the request
-was written but no answer came, the code may have run. It isn't sent
-again, and the error says so.
+request can't be written any more, the server starts a new daemon and
+sends the request once more. When the request was written but no answer
+came, the code may have run. It isn't sent again, and the error says so.
+
+The daemon says with each answer whether the session is new. When the
+server had used it before, the answer gets the note `NEW SESSION`,
+whatever ended the session.
+
+When .NET ends the daemon because of a failure, the error of the client
+has the first line of what .NET said. The log of the next daemon has the
+rest.
 
 ### Loading
 

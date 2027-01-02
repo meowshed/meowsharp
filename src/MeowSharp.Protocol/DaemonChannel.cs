@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MeowSharp Development Team
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -43,15 +45,45 @@ public static class DaemonChannel
     /// <summary>The daemon's log.</summary>
     public static string LogFile => Path.Combine(StateDirectory, $"{Name}.log");
 
+    /// <summary>What .NET itself says when the daemon ends by a failure. Empty while there is none.</summary>
+    public static string FailureFile => Path.Combine(StateDirectory, $"{Name}.failure");
+
+    /// <summary>Reads <see cref="FailureFile"/>, which a running daemon keeps open.</summary>
+    /// <returns>The text, or an empty one when the daemon didn't fail.</returns>
+    public static string ReadFailure()
+    {
+        const int MaxLength = 20_000;
+        try
+        {
+            using var reader = new StreamReader(new FileStream(FailureFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            var text = new char[MaxLength];
+            return new string(text, 0, reader.ReadBlock(text)).Trim();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
+    }
+
     /// <summary>Whether a value of <see cref="CacheVariable"/> switches the cache off.</summary>
     /// <param name="value">The value.</param>
     public static bool IsCacheOff(string value) => string.Equals(value, "off", StringComparison.OrdinalIgnoreCase);
 
     private static string DefaultName()
     {
-        // The module ID differs between builds, so a client never talks to a daemon with another protocol.
-        var build = typeof(DaemonChannel).Module.ModuleVersionId;
+        // Each compilation gives a module another ID, so a client never talks to a daemon with other code. They are
+        // read from the files, because a client doesn't load the daemon's.
+        var build = string.Join('\n', Directory.EnumerateFiles(AppContext.BaseDirectory, "MeowSharp*.dll", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive })
+            .Order(StringComparer.Ordinal)
+            .Select(ModuleIdOf));
         var key = $"{Environment.UserDomainName}\n{Environment.UserName}\n{AppContext.BaseDirectory}\n{build}";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..HashLength];
+    }
+
+    private static Guid ModuleIdOf(string assembly)
+    {
+        using var file = new PEReader(File.OpenRead(assembly));
+        var metadata = file.GetMetadataReader();
+        return metadata.GetGuid(metadata.GetModuleDefinition().Mvid);
     }
 }

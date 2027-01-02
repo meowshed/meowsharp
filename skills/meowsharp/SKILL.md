@@ -136,8 +136,8 @@ await ApplyAsync(changed)
   that finds nothing proves nothing. Do what the note says first, such
   as `dotnet restore` or a build. The full text comes once in a session,
   then a short line.
-- **`NEW SESSION`** means that the daemon was started again. Declare
-  your variables and functions again.
+- **`NEW SESSION`** means that your variables and functions are gone.
+  Declare them again.
 - **Long answers are cut.** Count first, then select.
 - **An analysis that finds nothing proves nothing** until it has found a
   defect that you planted. [How](references/analysis.md).

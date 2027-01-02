@@ -36,7 +36,8 @@ public sealed class DaemonConnection : IAsyncDisposable
                 if (waited.Elapsed > StartTimeout)
                 {
                     throw new TimeoutException(
-                        $"The daemon didn't start within {StartTimeout.TotalSeconds} seconds. See {DaemonChannel.LogFile}.");
+                        $"The daemon didn't start within {StartTimeout.TotalSeconds} seconds. If MeowSharp was updated, "
+                        + $"start this program again. Otherwise see {DaemonChannel.LogFile}.");
                 }
 
                 // A daemon that lost the race for the lock, or that found one about to end, exits. Then try again.
@@ -75,6 +76,11 @@ public sealed class DaemonConnection : IAsyncDisposable
             await pipe.DisposeAsync().ConfigureAwait(false);
             return null;
         }
+        catch (UnauthorizedAccessException e)
+        {
+            await pipe.DisposeAsync().ConfigureAwait(false);
+            throw new IOException($"{DaemonChannel.PipeName} belongs to another user.", e);
+        }
     }
 
     /// <summary>Sends a request and waits for the answer.</summary>
@@ -106,7 +112,14 @@ public sealed class DaemonConnection : IAsyncDisposable
         }
 
         var effects = request is RunRequest ? " The code may have run and changed files. Variables of the session are gone." : "";
-        return response ?? throw new IOException($"The daemon ended before it answered.{effects} See {DaemonChannel.LogFile}.", cause);
+        if (response is not null)
+        {
+            return response;
+        }
+
+        var failure = DaemonChannel.ReadFailure().Split('\n')[0].Trim();
+        var reason = failure.Length == 0 ? "." : $": {failure}";
+        throw new IOException($"The daemon ended before it answered{reason}{effects} See {DaemonChannel.LogFile}.", cause);
     }
 
     /// <inheritdoc/>
@@ -120,6 +133,8 @@ public sealed class DaemonConnection : IAsyncDisposable
         daemon.CreateNoWindow = true;
         daemon.StartDetached = true;
         daemon.InheritedHandles = [];
+        using var failure = File.OpenHandle(DaemonChannel.FailureFile, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        daemon.StandardErrorHandle = failure;
         return Process.Start(daemon) ?? throw new InvalidOperationException("The daemon process didn't start.");
     }
 }

@@ -26,6 +26,7 @@ public static class DaemonProcess
         }
 
         using var log = new DaemonLog(DaemonChannel.LogFile);
+        KeepFailure(log);
         using var stop = new CancellationTokenSource();
 
         // Ctrl+C and a closed terminal reach every process started from there. They are meant for the client.
@@ -45,6 +46,17 @@ public static class DaemonProcess
         await new DaemonServer(solutions, sessions, log, IdleTimeout()).RunAsync(stop).ConfigureAwait(false);
         log.Write("Ended.");
         return 0;
+    }
+
+    // The log of a daemon that failed is gone now, and the next failure is written from the start of the file.
+    private static void KeepFailure(DaemonLog log)
+    {
+        if (DaemonChannel.ReadFailure() is { Length: > 0 } failure)
+        {
+            log.Write($"The daemon before this one failed: {failure}");
+        }
+
+        using var file = new FileStream(DaemonChannel.FailureFile, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
     }
 
     private static void Ignore(PosixSignalContext context) => context.Cancel = true;

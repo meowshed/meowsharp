@@ -55,6 +55,39 @@ public sealed class LifecycleTests
         Assert.Contains(missing, outcome.Error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_failure_of_the_daemon_is_named_and_kept_for_its_log()
+    {
+        await using var sandbox = new Sandbox();
+
+        var failed = await sandbox.RunCodeAsync("""
+            var thread = new System.Threading.Thread(() => throw new InvalidOperationException("planted"));
+            thread.Start();
+            thread.Join();
+            """);
+        var next = await sandbox.RunCodeAsync("1");
+        var log = await File.ReadAllTextAsync(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meowsharp", $"{sandbox.Channel}.log"),
+            TestContext.Current.CancellationToken);
+
+        Assert.Contains("ended before it answered: Unhandled exception. System.InvalidOperationException: planted", failed.Error, StringComparison.Ordinal);
+        Assert.Equal("1", next.Output.Trim());
+        Assert.Contains("The daemon before this one failed: Unhandled exception.", log, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("86401")]
+    [InlineData("2147483647")]
+    public async Task A_time_limit_that_makes_no_sense_is_refused(string seconds)
+    {
+        await using var sandbox = new Sandbox();
+
+        var outcome = await sandbox.RunCodeAsync("1", "--timeout", seconds);
+
+        Assert.Equal(1, outcome.ExitCode);
+        Assert.Contains("from 1 to 86400 seconds", outcome.Error, StringComparison.Ordinal);
+    }
+
     private static async Task WaitForEndAsync(int processId)
     {
         try
