@@ -55,6 +55,14 @@ public sealed class ReferenceIndex
     /// <param name="name">The type or member.</param>
     public IReadOnlyList<SymbolName> DerivedFrom(SymbolName name) => [.. _projects.SelectMany(p => p.DerivedFrom(name)).Distinct()];
 
+    /// <summary>What the use of a member runs without a word of it in the code, such as initializers.</summary>
+    /// <param name="name">The member.</param>
+    internal IReadOnlyList<SymbolName> RunBy(SymbolName name) => [.. _projects.SelectMany(p => p.RunBy(name)).Distinct()];
+
+    /// <summary>The members whose use runs another one in this way.</summary>
+    /// <param name="name">The member that runs.</param>
+    internal IReadOnlyList<SymbolName> Running(SymbolName name) => [.. _projects.SelectMany(p => p.Running(name)).Distinct()];
+
     /// <inheritdoc/>
     public override string ToString() => $"{Count} references in {_projects.Count} projects";
 

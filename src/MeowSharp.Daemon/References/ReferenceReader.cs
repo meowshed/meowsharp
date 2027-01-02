@@ -4,6 +4,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace MeowSharp.Daemon.References;
 
@@ -18,7 +19,7 @@ internal static class ReferenceReader
 
         var names = new Table<SymbolName>();
         var paths = new Table<ProjectFile>();
-        List<int> places = [], declared = [], bases = [];
+        List<int> places = [], declared = [], bases = [], runs = [];
         foreach (var file in files)
         {
             var path = paths.Add(file.File);
@@ -36,9 +37,14 @@ internal static class ReferenceReader
             {
                 bases.AddRange([names.Add(name), names.Add(@base)]);
             }
+
+            foreach (var (name, other) in file.Runs)
+            {
+                runs.AddRange([names.Add(name), names.Add(other)]);
+            }
         }
 
-        return new ProjectReferences(names.Items, paths.Items, [.. places], [.. declared], [.. bases]) { Project = project.Name };
+        return new ProjectReferences(names.Items, paths.Items, [.. places], [.. declared], [.. bases], [.. runs]) { Project = project.Name };
     }
 
     private static async Task<FileReferences> ReadAsync(Document document, CancellationToken cancellationToken)
@@ -62,6 +68,8 @@ internal static class ReferenceReader
         public List<(SymbolName Name, int Line)> Declared { get; } = [];
 
         public HashSet<(SymbolName Name, SymbolName Base)> Bases { get; } = [];
+
+        public HashSet<(SymbolName Name, SymbolName Other)> Runs { get; } = [];
     }
 
     private sealed class Table<T>
@@ -102,6 +110,18 @@ internal static class ReferenceReader
                 or CompilationUnitSyntax)
             {
                 Declare(node);
+            }
+
+            // The arguments for the base class are code of the constructor, and the name of the class isn't.
+            if (node is PrimaryConstructorBaseTypeSyntax { Parent.Parent: TypeDeclarationSyntax derived }
+                && SymbolName.Of(PrimaryConstructorOf(model.GetDeclaredSymbol(derived, cancellationToken), derived)) is { } constructor)
+            {
+                _from = constructor;
+            }
+            else if (node is TypeSyntax { Parent: PrimaryConstructorBaseTypeSyntax { Parent.Parent: TypeDeclarationSyntax named } }
+                && SymbolName.Of(model.GetDeclaredSymbol(named, cancellationToken)) is { } type)
+            {
+                _from = type;
             }
 
             Read(node);
@@ -151,13 +171,27 @@ internal static class ReferenceReader
             }
 
             // `class Order(int id)` declares a constructor too.
-            foreach (var constructor in type.InstanceConstructors.Where(c =>
-                c.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == model.SyntaxTree && r.GetSyntax(cancellationToken) == node)))
+            if (SymbolName.Of(PrimaryConstructorOf(type, node)) is { } primary)
             {
-                if (SymbolName.Of(constructor) is { } primary)
+                file.Declared.Add((primary, LineOf(NameOf(node))));
+            }
+
+            // So does each of its parameters declare a property in a record.
+            if (node is RecordDeclarationSyntax { ParameterList: { } parameters })
+            {
+                foreach (var parameter in parameters.Parameters)
                 {
-                    file.Declared.Add((primary, LineOf(NameOf(node))));
+                    var property = type.GetMembers(parameter.Identifier.ValueText).FirstOrDefault(m => m is IPropertySymbol && SyntaxOf(m) == parameter);
+                    if (SymbolName.Of(property) is { } found)
+                    {
+                        file.Declared.Add((found, LineOf(parameter.Identifier)));
+                    }
                 }
+            }
+
+            if (type.DeclaringSyntaxReferences[0] is var first && first.SyntaxTree == model.SyntaxTree && first.Span == node.Span)
+            {
+                DeclareRuns(name, type);
             }
 
             // A base class can have the implementation of an interface that only this type names.
@@ -172,6 +206,72 @@ internal static class ReferenceReader
                 }
             }
         }
+
+        private void DeclareRuns(SymbolName name, INamedTypeSymbol type)
+        {
+            var members = type.GetMembers();
+            var initialized = members.Where(m => m is not IFieldSymbol { IsConst: true } && SyntaxOf(m) is
+                VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null }).ToLookup(m => m.IsStatic);
+            foreach (var constructor in type.InstanceConstructors)
+            {
+                // The constructor with which a record copies itself runs no initializers.
+                var written = SyntaxOf(constructor);
+                var isCopy = type.IsRecord && constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 1;
+                if (isCopy || written is ConstructorDeclarationSyntax { Initializer.ThisOrBaseKeyword.RawKind: (int)SyntaxKind.ThisKeyword })
+                {
+                    continue;
+                }
+
+                foreach (var member in initialized[false])
+                {
+                    Run(constructor, member);
+                }
+
+                if (written is not (ConstructorDeclarationSyntax { Initializer: not null } or TypeDeclarationSyntax { BaseList.Types: [PrimaryConstructorBaseTypeSyntax, ..] })
+                    && type.BaseType is { DeclaringSyntaxReferences.IsEmpty: false } @base)
+                {
+                    Run(constructor, @base.InstanceConstructors.Where(c => c.Parameters.All(p => p.IsOptional || p.IsParams)).MinBy(c => c.Parameters.Length));
+                }
+            }
+
+            if (type.StaticConstructors.IsEmpty && !initialized[true].Any())
+            {
+                return;
+            }
+
+            // Roslyn has no symbol for one that the code doesn't write.
+            var starter = new SymbolName(name.Assembly, $"M:{name.Id[2..]}.#cctor");
+            foreach (var member in initialized[true])
+            {
+                if (SymbolName.Of(member) is { } holder)
+                {
+                    file.Runs.Add((starter, holder));
+                }
+            }
+
+            foreach (var member in members.Where(m => m is IMethodSymbol { MethodKind: MethodKind.Constructor }
+                or { IsStatic: true } and (IFieldSymbol { IsConst: false } or IPropertySymbol or IEventSymbol
+                    or IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion })))
+            {
+                if (SymbolName.Of(member) is { } user)
+                {
+                    file.Runs.Add((user, starter));
+                }
+            }
+        }
+
+        private void Run(ISymbol from, ISymbol? to)
+        {
+            if (SymbolName.Of(from) is { } name && SymbolName.Of(to) is { } other)
+            {
+                file.Runs.Add((name, other));
+            }
+        }
+
+        private SyntaxNode? SyntaxOf(ISymbol symbol) => symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
+
+        private IMethodSymbol? PrimaryConstructorOf(INamedTypeSymbol? type, SyntaxNode node) =>
+            type?.InstanceConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared && SyntaxOf(c) == node);
 
         private void Link(SymbolName name, ISymbol? @base)
         {
@@ -194,7 +294,26 @@ internal static class ReferenceReader
                     Add(node, model.GetSymbolInfo(node, cancellationToken), ReferenceKind.Call);
                     break;
                 case ElementAccessExpressionSyntax or ElementBindingExpressionSyntax or ImplicitElementAccessSyntax:
-                    Add(node, model.GetSymbolInfo(node, cancellationToken), KindOfAccess((ExpressionSyntax)node));
+                    var indexer = model.GetSymbolInfo(node, cancellationToken);
+                    Add(node, indexer, indexer.Symbol is IMethodSymbol ? ReferenceKind.Call : KindOfAccess((ExpressionSyntax)node));
+                    if (node.DescendantNodes().Any(n => n is RangeExpressionSyntax or PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.IndexExpression })
+                        || model.GetTypeInfo(ArgumentOf(node), cancellationToken).Type is { Name: "Index" or "Range" })
+                    {
+                        AddImplicitIndexer(node);
+                    }
+
+                    break;
+                case CollectionExpressionSyntax collection:
+                    AddCollection(collection);
+                    break;
+                case RecursivePatternSyntax { PositionalPatternClause: not null }:
+                    Add(node, ReferenceKind.Call, (model.GetOperation(node, cancellationToken) as IRecursivePatternOperation)?.DeconstructSymbol);
+                    break;
+                case ListPatternSyntax when model.GetOperation(node, cancellationToken) is IListPatternOperation list:
+                    Add(node, ReferenceKind.Read, list.LengthSymbol, list.IndexerSymbol);
+                    break;
+                case SlicePatternSyntax when model.GetOperation(node, cancellationToken) is ISlicePatternOperation slice:
+                    Add(node, slice.SliceSymbol is IMethodSymbol ? ReferenceKind.Call : ReferenceKind.Read, slice.SliceSymbol);
                     break;
                 case AssignmentExpressionSyntax assignment:
                     Add(node, model.GetSymbolInfo(node, cancellationToken), ReferenceKind.Call);
@@ -265,6 +384,65 @@ internal static class ReferenceReader
             }
         }
 
+        private static ExpressionSyntax ArgumentOf(SyntaxNode access) => access switch
+        {
+            ElementAccessExpressionSyntax element => element.ArgumentList.Arguments[0].Expression,
+            ElementBindingExpressionSyntax binding => binding.ArgumentList.Arguments[0].Expression,
+            _ => ((ImplicitElementAccessSyntax)access).ArgumentList.Arguments[0].Expression,
+        };
+
+        // `items[^1]` and `items[1..]` also ask for the length when the type has no indexer for them.
+        private void AddImplicitIndexer(SyntaxNode access)
+        {
+            if (model.GetOperation(access, cancellationToken) is IImplicitIndexerReferenceOperation found)
+            {
+                Add(access, ReferenceKind.Read, found.LengthSymbol);
+                Add(access, found.IndexerSymbol is IMethodSymbol ? ReferenceKind.Call : KindOfAccess((ExpressionSyntax)access), found.IndexerSymbol);
+            }
+        }
+
+        private void AddCollection(CollectionExpressionSyntax collection)
+        {
+            if (model.GetOperation(collection, cancellationToken) is not ICollectionExpressionOperation { Type: { } type } made)
+            {
+                return;
+            }
+
+            Add(collection, ReferenceKind.Call, made.ConstructMethod);
+
+            // Roslyn doesn't tell which methods fill the collection and read a spread one. The same call in words does.
+            var isFilled = made.ConstructMethod is { MethodKind: MethodKind.Constructor };
+            foreach (var element in collection.Elements)
+            {
+                var item = (element as ExpressionElementSyntax)?.Expression;
+                if (element is SpreadElementSyntax spread && model.GetTypeInfo(spread.Expression, cancellationToken).Type is { } source)
+                {
+                    var start = MethodOf(source, "GetEnumerator", spread);
+                    Add(spread, ReferenceKind.Call, start);
+                    var read = source is IArrayTypeSymbol array
+                        ? array.ElementType
+                        : (start?.ReturnType.GetMembers("Current").FirstOrDefault() as IPropertySymbol)?.Type;
+                    item = read is null ? null : DefaultOf(read);
+                }
+
+                if (isFilled && item is not null)
+                {
+                    Add(element, ReferenceKind.Call, MethodOf(type, "Add", element, item));
+                }
+            }
+        }
+
+        private IMethodSymbol? MethodOf(ITypeSymbol type, string name, SyntaxNode place, params IEnumerable<ExpressionSyntax> arguments)
+        {
+            var call = SyntaxFactory.InvocationExpression(
+                SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, DefaultOf(type), SyntaxFactory.IdentifierName(name)),
+                SyntaxFactory.ArgumentList(SyntaxFactory.SeparatedList(arguments.Select(SyntaxFactory.Argument))));
+            return model.GetSpeculativeSymbolInfo(place.SpanStart, call, SpeculativeBindingOption.BindAsExpression).Symbol as IMethodSymbol;
+        }
+
+        private static DefaultExpressionSyntax DefaultOf(ITypeSymbol type) =>
+            SyntaxFactory.DefaultExpression(SyntaxFactory.ParseTypeName(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+
         private void AddDispose(SyntaxNode place, ExpressionSyntax? resource, bool isAsync)
         {
             if (resource is null || model.GetTypeInfo(resource, cancellationToken).Type is not { } type)
@@ -277,7 +455,7 @@ internal static class ReferenceReader
             Add(
                 place,
                 ReferenceKind.Call,
-                (contract is null ? null : type.TypeKind == TypeKind.Interface ? contract : type.FindImplementationForInterfaceMember(contract))
+                (contract is null ? null : type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter ? contract : type.FindImplementationForInterfaceMember(contract))
                     ?? type.GetMembers(method).FirstOrDefault(m => m is IMethodSymbol { Parameters.IsEmpty: true }));
         }
 
